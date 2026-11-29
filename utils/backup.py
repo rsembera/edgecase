@@ -1511,6 +1511,26 @@ def cleanup_old_backups(retention, custom_location=None):
         print(f"Retention cleanup: Deleted {safety_deleted} old safety backup(s)")
 
 
+def prune_after_backup(retention, location=None):
+    """Apply the retention setting after a new backup; return None, or what
+    went wrong.
+
+    Every path that makes a backup calls this. Until 2026-11-29 only Back
+    Up Now pruned: the automatic backup at logout, timeout and exit never
+    did, so old backups were kept indefinitely whatever the setting said.
+    Never raises: the backup it follows has already succeeded, and the
+    post-backup command still has to run.
+    """
+    if not retention or retention == 'forever':
+        return None
+    try:
+        cleanup_old_backups(retention, location)
+    except Exception as e:
+        print(f"Retention cleanup failed: {e}")
+        return str(e)
+    return None
+
+
 def check_backup_needed(frequency='daily'):
     """
     Check if an automatic backup should run.

@@ -122,9 +122,7 @@ def backup_now():
             })
         
         # Run retention cleanup
-        retention = db.get_setting('backup_retention', 'forever')
-        if retention != 'forever':
-            backup.cleanup_old_backups(retention, location)
+        backup.prune_after_backup(db.get_setting('backup_retention', 'forever'), location)
         
         # Run post-backup command if configured
         # A failure does not fail the backup, but it is reported and the

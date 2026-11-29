@@ -53,8 +53,12 @@ def _run_shutdown_backup(db, label="Shutdown"):
             print(f"[{label}] Checking backup status...")
             location = db.get_setting('backup_location', '')
             result = backup.create_backup(location if location else None, db=db)
+            prune_failure = None
             if result:
                 print(f"[{label}] Backup completed: {result['filename']}")
+                prune_failure = backup.prune_after_backup(
+                    db.get_setting('backup_retention', 'forever'),
+                    location if location else None)
             else:
                 print(f"[{label}] No changes since last backup")
             # The post-backup command runs after a new backup, and again
@@ -71,6 +75,9 @@ def _run_shutdown_backup(db, label="Shutdown"):
                     print(f"[{label}] Post-backup command completed")
             if post_failure:
                 backup.record_post_backup_failure(post_failure)
+            elif prune_failure:
+                backup.record_backup_error(
+                    f"The backup was made, but old backups could not be pruned: {prune_failure}")
             else:
                 backup.clear_backup_error()
             backup.record_backup_check()

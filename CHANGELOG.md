@@ -1,5 +1,34 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-11-29 — Automatic backups prune old backups
+
+**The retention setting was applied only by Back Up Now.** Found when
+Richard asked whether pruning was working: the automatic backup at logout,
+timeout and exit — how nearly every backup is made — never called the
+pruning, so with any setting but "Forever" old backups were kept
+indefinitely. Production held 456 backup files in an unbroken run of weekly
+chains from 2026-03-11. The same fault was found and fixed in MailRepo's
+November review (its finding 17) and was not carried over; the November 11
+review here read this code and missed it.
+
+- Both paths that make a backup now call one function,
+  `utils.backup.prune_after_backup`, straight after a new backup.
+- A pruning failure never fails the backup or stops the post-backup
+  command; it is kept and shown at the next login.
+- The pruning rules are unchanged, and had no tests until now: a chain goes
+  only when every backup in it is older than the period, the newest chain
+  is always kept, each file is deleted from the folder it was written to,
+  old safety backups go too, and a file the manifest does not list is never
+  touched.
+
+`tests/test_backup_retention.py` (16 tests; the two that pin the bug are
+red against the old code).
+
+**Not cleaned up:** three backup files the manifest does not list
+(`incr_2026-01-12_133454.zip` and `incr_2026-09-04_103827.zip` in the
+backup folder, `full_2025-12-30_105307.zip` in `backups/`). Pruning goes by
+the manifest, so these stay until removed by hand.
+
 ### 2026-11-28 — A failed post-backup command says so, and is tried again
 
 **"Post-backup command completed" was printed after the command had
