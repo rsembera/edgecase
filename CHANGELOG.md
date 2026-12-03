@@ -1,5 +1,16 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-03 — Plan: post-quantum AirLock envelopes
+
+Docs only, nothing built. `docs/AirLock_PQ_Plan.md`: envelope v2 combines
+the existing P-256 exchange with ML-KEM-768 so submissions waiting on
+Sentinel resist "harvest now, decrypt later". Transit is already
+post-quantum (Sentinel negotiates `X25519MLKEM768`), and submissions live
+at most 30 days on the server, so this is not urgent. Needs `cryptography`
+46.0.3 → 51.0.0 (ML-KEM verified working from the stock wheel) and a
+vendored `noble-post-quantum` on the form page. Cutover follows the
+existing key rotation, so there's no flag day.
+
 ### 2026-11-29 — Automatic backups prune old backups
 
 **The retention setting was applied only by Back Up Now.** Found when

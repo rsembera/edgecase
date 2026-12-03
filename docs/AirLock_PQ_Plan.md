@@ -1,0 +1,99 @@
+# AirLock Post-Quantum Plan
+
+**Status:** planned, not built (2026-12-03). Not urgent.
+
+## Why
+
+AirLock submissions are encrypted in the client's browser to a P-256 key
+EdgeCase generated (`core/airlock_crypto.py`, envelope v1). P-256 is
+public-key cryptography, which a future quantum computer breaks. The risk is
+"harvest now, decrypt later": someone who copies encrypted submissions today
+could read them years from now, and intake forms are health information that
+stays sensitive for decades.
+
+The exposure is already small:
+
+- **In transit:** already post-quantum. Sentinel's nginx (OpenSSL 3.5)
+  negotiates the hybrid `X25519MLKEM768` TLS group; verified 2026-12-03.
+- **On the server:** a submission is deleted once EdgeCase imports it, and
+  AirLock purges anything older than 30 days (`RETENTION_SECONDS`).
+
+What's left is the envelope itself, for the window a submission waits on
+Sentinel. This plan closes that.
+
+**Out of scope:** everything at rest (SQLCipher, AES-GCM, Argon2id, HKDF) is
+symmetric and not meaningfully weakened by quantum computers. The TLS
+certificate's ECDSA signature only matters against a live attacker, not
+harvested data.
+
+## Design: envelope v2, hybrid P-256 + ML-KEM-768
+
+The form stays safe as long as either half holds up.
+
+    browser (as v1)      ephemeral P-256 keypair; ss_ec = ECDH(eph, recipient_ec)
+    browser (new)        (kem_ct, ss_pq) = ML-KEM-768.encapsulate(recipient_pq)
+    key = HKDF-SHA256(ikm  = ss_ec || ss_pq,
+                      salt = SHA-256(epk_raw || kem_ct || recipient_ec || recipient_pq),
+                      info = b"AirLock v2 " + key_id, length = 32)
+    ct  = AES-256-GCM(key, iv, aad)          # aad exactly as v1
+
+    envelope: {"v": 2, "kid", "epk", "kem": kem_ct (1088 B), "iv", "ct"}
+
+**We combine the two secrets ourselves; we don't use a library's ready-made
+hybrid.** Both sides are ours, so a combiner we wrote is trivially identical
+in JS and Python. A packaged hybrid (e.g. noble's `ml_kem768_p256`) would
+have to match a Python implementation byte for byte. Binding both
+ciphertexts and both recipient keys into the salt follows the X-Wing
+approach.
+
+**Libraries:**
+
+- **Python:** `cryptography` ≥ 48 ships ML-KEM (`asymmetric.mlkem`). On
+  2026-12-03, 51.0.0 did an ML-KEM-768 round trip on the Mac from the stock
+  wheel, with no compiled extras and no packaging changes. EdgeCase is pinned to
+  46.0.3, so this needs an upgrade.
+- **Browser:** `noble-post-quantum` (paulmillr), only its `ml_kem768`,
+  vendored as the standalone file at a pinned exact version with its
+  checksum recorded. It's pure JS, so it runs the same on any modern
+  browser, old phones included. We don't depend on native WebCrypto ML-KEM.
+  P-256, HKDF and AES-GCM stay on WebCrypto. Its stated lack of side-channel
+  protection doesn't matter for one encapsulation in the client's own
+  browser.
+
+## Cutover without a flag day
+
+The form page picks the envelope version from the public key it's given:
+a P-256-only key means v1, a hybrid key means v2. Invitations already bind
+a `key_id`, and EdgeCase already rotates keys and keeps retired ones for
+decryption (`airlock_rotate_keypair`, `airlock_private_keys`).
+
+1. Deploy the AirLock page and server first. They still produce v1, because
+   every published key is still P-256.
+2. Release EdgeCase with v2 decryption, then rotate to a hybrid key. New
+   invitations get v2. Pending ones keep their old key and stay v1, and
+   they still decrypt.
+3. 30 days later no v1 submission can exist. **Richard decides** whether to
+   remove v1 decryption or keep it.
+
+## Steps
+
+1. **Upgrade `cryptography` 46.0.3 → 51.0.0** in EdgeCase, as its own commit.
+   Versions 47–49 removed old algorithms (binary curves, CFB/OFB/Camellia
+   modes, the private HKDF extract). Full suite plus `test_migrate_crypto` /
+   `test_migrate_v3`, since the v1 Fernet migration code must keep working.
+   Check the Linux wheel on Apollo.
+2. **Hybrid keypair:** `airlock_ensure_keypair` / `rotate` generate an
+   ML-KEM-768 key alongside P-256. The private seed goes in the same
+   encrypted store, and the public key is published as one string carrying
+   both halves.
+3. **Python v2:** `decrypt` accepts v1 and v2. Add v2 to `encrypt_for_testing`.
+   Size checks: `kem` must be exactly 1088 B.
+4. **AirLock server:** the public-key validator (`admin.put_public_key`)
+   accepts the hybrid format.
+5. **AirLock page:** vendor noble, encrypt v2 when the key is hybrid.
+6. **Cross-language tests:** extend the existing Node WebCrypto test in
+   `tests/test_airlock_crypto.py` so the browser code plus vendored noble
+   encrypts and Python decrypts. Red against current code first.
+7. **Manual round trip** on the testing database: Safari on iPhone, Chrome,
+   and Firefox each submit, and each imports.
+8. **Record the decision** in `Architecture_Decisions.md`.
