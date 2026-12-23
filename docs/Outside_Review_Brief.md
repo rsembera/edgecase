@@ -95,6 +95,14 @@ forgotten on its twin: manual versus automatic, browser versus desktop
 shell, create versus edit, logout versus timeout versus window close,
 single client versus linked group. This is how the retention bug hid.
 
+**D. A design not yet built: `docs/AirLock_PQ_Plan.md`.** AirLock's form
+envelope uses P-256 today; this plan adds a hybrid with ML-KEM-768 after
+the release under review. Review the design on paper: the way the two
+shared secrets are combined, what is bound into the key derivation, the
+choice of libraries, and the cutover that lets old and new envelopes
+coexist. A flaw found now costs nothing to fix. The P-256 envelope being
+"not post-quantum" is known and is not a finding.
+
 ## What a finding looks like
 
 For each finding give:
