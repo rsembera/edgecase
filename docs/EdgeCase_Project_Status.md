@@ -2,12 +2,20 @@
 
 **Owner:** Richard  
 **Development Partner:** Claude  
-**Last Updated:** November 29, 2026  
+**Last Updated:** December 23, 2026  
 **Status:** v2.0.5 released November 11, 2026 - In Production Use Since January 3, 2026
 
 ---
 
 ## QUEUED FOR 2.0.6 (in git, not yet released)
+
+**Plan as of 2026-12-23 (Richard):** one last packaged release carrying
+everything on `main`, preceded by an outside review (ChatGPT, brief in
+`docs/Outside_Review_Brief.md`); after it, source-only, no more installers.
+The AirLock server is to be published as source too. No encryption changes
+in this release; the post-quantum envelope follows it. The step-by-step
+holiday workplan, with who does what, is the Claude project document
+`claude/Workplan_Holidays_2026-12.md` (EdgeCase PlayLab project).
 
 Fixes that have landed on `main` since 2.0.4 and are being lived with in
 production before a release carries them. Not urgent; ship when there's a
