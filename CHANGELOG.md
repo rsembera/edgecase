@@ -1,5 +1,12 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-23 — Brief for an outside review before the next release
+
+Docs only. `docs/Outside_Review_Brief.md`: scope, ground rules and what
+counts as a finding, for a review by a model other than the one that wrote
+the code (Richard's idea, for an outside perspective). The next release
+carries everything on `main` since 2.0.4, so the review comes first.
+
 ### 2026-12-03 — Plan: post-quantum AirLock envelopes
 
 Docs only, nothing built. `docs/AirLock_PQ_Plan.md`: envelope v2 combines
