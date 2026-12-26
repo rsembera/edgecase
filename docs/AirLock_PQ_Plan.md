@@ -50,8 +50,8 @@ approach.
 
 - **Python:** `cryptography` ≥ 48 ships ML-KEM (`asymmetric.mlkem`). On
   2026-12-03, 51.0.0 did an ML-KEM-768 round trip on the Mac from the stock
-  wheel, with no compiled extras and no packaging changes. EdgeCase is pinned to
-  46.0.3, so this needs an upgrade.
+  wheel, with no compiled extras and no packaging changes. EdgeCase was
+  upgraded to 51.0.1 on 2026-12-26.
 - **Browser:** `noble-post-quantum` (paulmillr), only its `ml_kem768`,
   vendored as the standalone file at a pinned exact version with its
   checksum recorded. It's pure JS, so it runs the same on any modern
@@ -77,7 +77,8 @@ decryption (`airlock_rotate_keypair`, `airlock_private_keys`).
 
 ## Steps
 
-1. **Upgrade `cryptography` 46.0.3 → 51.0.0** in EdgeCase, as its own commit.
+1. **Done on the Mac 2026-12-26 (to 51.0.1); the Linux wheel on Apollo is
+   still to check.** Upgrade `cryptography` in EdgeCase.
    Versions 47–49 removed old algorithms (binary curves, CFB/OFB/Camellia
    modes, the private HKDF extract). Full suite plus `test_migrate_crypto` /
    `test_migrate_v3`, since the v1 Fernet migration code must keep working.

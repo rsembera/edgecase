@@ -2,7 +2,7 @@
 
 **Owner:** Richard  
 **Development Partner:** Claude  
-**Last Updated:** December 23, 2026  
+**Last Updated:** December 26, 2026  
 **Status:** v2.0.5 released November 11, 2026 - In Production Use Since January 3, 2026
 
 ---
@@ -20,7 +20,7 @@ holiday workplan, with who does what, is the Claude project document
 Fixes that have landed on `main` since 2.0.4 and are being lived with in
 production before a release carries them. Not urgent; ship when there's a
 reason to, or once these have a few weeks of daily use behind them.
-1258 tests as of 2026-11-29.
+1258 tests as of 2026-12-26.
 
 **2.0.5 released 2026-11-11** — branch `hotfix-2.0.5`, tag `v2.0.5`: only
 the desktop View PDF/Download fix, the honest macOS floor (27), and a clean
@@ -43,6 +43,13 @@ document the Wait List when 2.0.6 ships. The website working copy is at
 **Landed since 2.0.5, being lived with (decided 2026-11-28: no urgency,
 wait a few weeks before 2.0.6):**
 
+- **2026-12-26 — Libraries with known security problems updated**, mainly
+  Pillow 13.0.0, pypdf 7.4.2 and `cryptography` 51.0.1. GitHub's
+  vulnerability alerts are now on for this repository. Not an encryption
+  change: files made with the old library open with the new one. The
+  installed 2.0.5 apps on the Mac and Apollo still contain the old
+  libraries until 2.0.6. On Apollo, run `pip install -r requirements.txt`
+  in the EdgeCase venv before using it from source there.
 - **2026-11-29 — Automatic backups prune old backups.** The retention
   setting used to be applied only by Back Up Now. The first automatic
   backup after this lands removes whatever the setting says is overdue.

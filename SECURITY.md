@@ -100,7 +100,10 @@ EdgeCase uses well-established, actively maintained libraries. Key security-rele
 | **argon2-cffi** | Argon2id key derivation (v2 encryption) |
 | **Flask-WTF** | CSRF protection on all forms |
 | **cryptography** | HKDF key derivation, AES-256-GCM file encryption, Fernet (legacy v1) |
+| **pypdf**, **Pillow** | Read PDF and image attachments for exports and reports |
 | **Waitress** | Production WSGI server (no debug mode exposure) |
+
+GitHub's vulnerability alerts are enabled for this repository, and the versions tested are pinned in `requirements.txt`.
 
 ## License
 
