@@ -4,6 +4,6 @@
 # Usage: pip install -r requirements-dev.txt
 
 -r requirements.txt
-pytest==9.0.2
+pytest==9.2.0
 ruff==0.15.18      # linter / static analysis — see [tool.ruff] in pyproject.toml
 playwright==1.60.0 # AirLock browser tests; then `venv/bin/playwright install chromium`
