@@ -2,7 +2,7 @@
 
 **For:** an independent reviewer (a different AI model from the one that
 wrote this code, or a person).
-**Written:** 2026-12-23. **Reviewing:** `main` of
+**Written:** 2026-12-23, updated 2026-12-26. **Reviewing:** `main` of
 `github.com/rsembera/edgecase`, ahead of the release that follows 2.0.5.
 
 ## Why an outside review
@@ -84,6 +84,11 @@ The whole repository is in scope. Spend most of your effort here:
   `web/blueprints/ai.py`): can text be lost, duplicated or reordered?
 - **Wait List, file numbering, in-app dialogs** replacing every browser
   `alert()`/`confirm()`.
+
+- **Library upgrades, 2026-12-26** — `cryptography` 46 → 51, pypdf 6 → 7,
+  Pillow 12 → 13 (`CHANGELOG.md`). Look for behaviour that changed without
+  a test noticing, above all in opening older encrypted files and in
+  merging attachments into PDFs.
 
 **B. What the last review did not read line by line:** the date/time
 pickers, the Settings page script, the form-guard scripts
