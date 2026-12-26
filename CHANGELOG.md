@@ -1,5 +1,26 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-26 — Library updates for known security problems
+
+GitHub's vulnerability alerts, switched on today, listed about 135 problems,
+nearly all in three libraries: Pillow 12.0.0 → 13.0.0, pypdf 6.6.2 → 7.4.2
+and `cryptography` 46.0.3 → 51.0.1. Also Flask 3.1.3, Werkzeug 3.1.9,
+requests 2.34.2, Pygments 2.21.1 and pytest 9.2.0. The realistic exposure was
+a malicious image or PDF attachment included in an export or report. No
+change to how anything is encrypted.
+
+Checked with made-up data: files encrypted under v1 and v3 keying with the
+old libraries open with the new ones, the password and recovery key both
+unlock, and a client export with image and PDF attachments and a client
+report are pixel-identical before and after. Two report tests read the PDF
+text by line, which pypdf 7 splits differently; they now read the end of
+each row. Pillow is declared in `pyproject.toml`, since `core/airlock_config`
+imports it directly.
+
+Still open: `diskcache` (unsafe pickle loading) and one Pillow problem
+(ImageMath) have no fixed version. diskcache comes with the AI stack, and
+EdgeCase does not use ImageMath.
+
 ### 2026-12-23 — Brief for an outside review before the next release
 
 Docs only. `docs/Outside_Review_Brief.md`: scope, ground rules and what

@@ -91,6 +91,15 @@ def _report_text(db, client_id, include_payment_status=True, **kw):
     return "\n".join(page.extract_text() for page in PdfReader(buf).pages)
 
 
+def _statuses(text):
+    """The status at the end of each row, top to bottom.
+
+    pypdf 6 gave every table cell its own line; pypdf 7 keeps a row together.
+    """
+    ends = [ln.split()[-1] for ln in text.split('\n') if ln.split()]
+    return [end for end in ends if end in ('Paid', 'Partial', 'Owing')]
+
+
 # ---------------------------------------------------------------------------
 # payment_status_label — pure portion-status arithmetic
 # ---------------------------------------------------------------------------
@@ -185,7 +194,7 @@ def test_half_paid_two_session_statement_pays_the_older_session_first(app_db):
                   date=int(datetime(2026, 9, 12).timestamp()))
 
     text = _report_text(app_db, cid)
-    lines = [ln for ln in text.split('\n') if ln in ('Paid', 'Partial', 'Owing')]
+    lines = _statuses(text)
 
     assert lines == ['Paid', 'Paid', 'Owing']
     assert 'billed $450.00, paid $300.00, balance owing $150.00' in text
@@ -226,7 +235,7 @@ def test_older_entry_outside_report_range_absorbs_money_first(app_db):
     text = _report_text(app_db, cid,
                         start_date=int(datetime(2026, 9, 10).timestamp()),
                         end_date=int(datetime(2026, 9, 30).timestamp()))
-    lines = [ln for ln in text.split('\n') if ln in ('Paid', 'Partial', 'Owing')]
+    lines = _statuses(text)
     assert lines == ['Owing']
 
 
