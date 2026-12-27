@@ -844,7 +844,10 @@ def build_restore_points(backups, override_dir=None):
     """
     def resolve(entry):
         if override_dir is not None:
-            return Path(override_dir) / entry['filename']
+            # The manifest came from the folder being recovered, so its
+            # filenames are that folder's word, not ours: keep only the
+            # name, never a path that leads somewhere else.
+            return Path(override_dir) / Path(str(entry['filename'])).name
         return resolve_backup_dir(entry) / entry['filename']
 
     # Group by chain
@@ -1027,6 +1030,61 @@ def prepare_restore(restore_point_id, db=None):
     return prepare_restore_from_point(point, db=db)
 
 
+class UnsafeBackupError(ValueError):
+    """A backup's own contents name a path outside the restore."""
+
+
+def _checked_deleted_files(backup_path, zf, names):
+    """The 'deleted since the previous backup' list of one backup zip, as
+    paths inside the staging folder.
+
+    Backups carry no integrity protection, so this list is only as
+    trustworthy as everyone who can write to the backup folder. Until
+    2026-12-27 each entry was joined to the staging folder and deleted
+    unchecked: an absolute path, or one climbing out with "..", deleted a
+    file anywhere on the machine (reproduced against the live database
+    and a file outside the install). MailRepo's safe_backup_relpath and
+    Hermanubis's staging check already guarded this; EdgeCase did not.
+
+    Anything but a list of non-empty relative paths that stay inside the
+    staging folder refuses the whole backup: such a list is never written
+    by EdgeCase, so the file is damaged or has been altered, and nothing
+    else in it deserves trust either.
+    """
+    if '_backup_metadata.json' not in names:
+        return []
+
+    def refuse(why):
+        return UnsafeBackupError(
+            f"The backup file {Path(backup_path).name} is damaged or has been "
+            f"altered ({why}). Nothing was restored. Choose a different "
+            f"restore point.")
+
+    try:
+        metadata = json.loads(zf.read('_backup_metadata.json'))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise refuse("its file list cannot be read") from e
+    if not isinstance(metadata, dict):
+        raise refuse("its file list is not in the expected form")
+    listed = metadata.get('deleted_files', [])
+    if not isinstance(listed, list):
+        raise refuse("its file list is not in the expected form")
+
+    root = RESTORE_STAGING_DIR.resolve()
+    checked = []
+    for rel_path in listed:
+        if not isinstance(rel_path, str) or not rel_path or '\x00' in rel_path:
+            raise refuse("its file list holds something that is not a file path")
+        parts = Path(rel_path).parts
+        if Path(rel_path).is_absolute() or '..' in parts:
+            raise refuse("its file list names a file outside the backup")
+        staged_path = (RESTORE_STAGING_DIR / rel_path).resolve()
+        if root not in staged_path.parents:
+            raise refuse("its file list names a file outside the backup")
+        checked.append(staged_path)
+    return checked
+
+
 def prepare_restore_from_point(point, db=None):
     """Stage a restore from an already-resolved restore point.
 
@@ -1035,6 +1093,13 @@ def prepare_restore_from_point(point, db=None):
     cannot look it up by id, because the local manifest that ids refer
     to is exactly what is missing.
     """
+    # Read every backup's deleted-files list BEFORE touching anything, so
+    # a backup that is refused (UnsafeBackupError) stages nothing, clears
+    # no earlier staging and makes no safety backup.
+    for backup_path in point['files_needed']:
+        with zipfile.ZipFile(backup_path, 'r') as zf:
+            _checked_deleted_files(backup_path, zf, zf.namelist())
+
     # Create pre-restore backup first (safety net)
     create_pre_restore_backup(db=db)
 
@@ -1063,12 +1128,9 @@ def prepare_restore_from_point(point, db=None):
                 if name != '_backup_metadata.json':
                     zf.extract(name, RESTORE_STAGING_DIR)
 
-            if '_backup_metadata.json' in names:
-                metadata = json.loads(zf.read('_backup_metadata.json'))
-                for rel_path in metadata.get('deleted_files', []):
-                    staged_path = RESTORE_STAGING_DIR / rel_path
-                    if staged_path.exists():
-                        staged_path.unlink()
+            for staged_path in _checked_deleted_files(backup_path, zf, names):
+                if staged_path.is_file():
+                    staged_path.unlink()
 
     # Write restore marker
     marker = {

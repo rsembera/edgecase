@@ -1,5 +1,41 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-27 — Security: a backup's file list could delete files outside the restore
+
+**Restoring from an altered backup could delete any file the user can
+delete.** Each incremental backup carries a list of files deleted since
+the previous one. Staging a restore joined every listed path to the
+staging folder and deleted it, with no check: an absolute path, or one
+climbing out with `..`, reached anywhere on the machine. Reproduced
+against the old code: one altered incremental deleted a file outside the
+install and the live database. It needs someone able to write to the
+backup folder (a cloud account, for instance) and then a restore from
+that backup; backups carry no integrity protection, so the list is only
+as trustworthy as the folder.
+
+Found while comparing EdgeCase's backup code with MailRepo's and
+Hermanubis's for the shared-library survey: MailRepo closed this in its
+September 2026 security review and Hermanubis checks it. EdgeCase never
+got the fix, and the 2026-11-11 review here missed it.
+
+- Every backup in the chain has its list checked before anything is
+  touched (`_checked_deleted_files`). A list that is not a plain list of
+  relative paths inside the backup refuses the restore with
+  `UnsafeBackupError`: no safety backup is made, nothing is staged, no
+  restore is left pending, and the message names the file and says to
+  choose another restore point.
+- Only files are removed from staging, never folders.
+- Recovering from a folder: a file name in that folder's own manifest is
+  reduced to its name, so the manifest cannot point the restore at a zip
+  somewhere else.
+
+What a backup zip *contains* was already safe: Python's extraction strips
+absolute and climbing paths, and finishing a restore copies only the
+database, the key files, the attachments folder and practice assets.
+
+`tests/test_restore_path_safety.py` (14 tests; 11 red against the old
+code, the other three pin that honest backups restore as before).
+
 ### 2026-12-26 — Library updates for known security problems
 
 GitHub's vulnerability alerts, switched on today, listed about 135 problems,

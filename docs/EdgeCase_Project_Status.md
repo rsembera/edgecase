@@ -50,6 +50,12 @@ wait a few weeks before 2.0.6):**
   installed 2.0.5 apps on the Mac and Apollo still contain the old
   libraries until 2.0.6. On Apollo, run `pip install -r requirements.txt`
   in the EdgeCase venv before using it from source there.
+- **2026-12-27 — Security fix: a backup's deleted-files list could
+  delete files outside the restore.** A restore from an altered backup is
+  now refused before anything is staged. Found by comparing the three
+  apps' backup code (survey: Claude project document
+  `claude/Shared_Library_Survey_2026-12.md`). The released 2.0.5 has the
+  fault; the next release fixes it.
 - **2026-11-29 — Automatic backups prune old backups.** The retention
   setting used to be applied only by Back Up Now. The first automatic
   backup after this lands removes whatever the setting says is overdue.
