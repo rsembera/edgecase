@@ -4,6 +4,7 @@ PDF Statement Generator for EdgeCase Equalizer
 Generates professional invoice/statement PDFs using ReportLab.
 """
 
+import json
 import os
 import re
 from datetime import datetime
@@ -15,7 +16,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
 from core.encryption import decrypt_file_to_bytes
 from core.config import get_assets_path
-from core.billing import guardian1_percent, line_tax
+from core.billing import entry_fee, entry_tax, payer_lines
 from core.money import dec, quantize_cents, to_cents, get_currency_symbol, format_currency
 from core.db.providers import provider_line
 from io import BytesIO
@@ -417,7 +418,8 @@ class StatementPDFGenerator:
         elements.append(Spacer(1, 0.3*inch))
         return elements
     
-    def _build_line_items_table(self, entries, currency_code, guardian_number=None, profile=None):
+    def _build_line_items_table(self, entries, currency_code, guardian_number=None,
+                                profile=None, line_shares=None):
         """Build the table of billable line items.
         
         Args:
@@ -425,20 +427,24 @@ class StatementPDFGenerator:
             currency_code: Currency code for formatting
             guardian_number: 1 or 2 if billing a guardian, None for client
             profile: Profile entry (needed for guardian percentage)
+            line_shares: what this guardian was billed for each line when the
+                statement was generated, {entry id: [fee, base]}. Without it
+                (statements from before 2.1), the split is worked out from
+                the profile as it is now.
         """
-        # Guardian split setup. Percentage splitting only applies when a
-        # second guardian exists — a sole guardian pays the full amount
-        # (matches core.billing.split_guardian_amounts; CODE_REVIEW.md H3).
-        has_g2 = bool(profile and profile.get('has_guardian2')
-                      and profile.get('guardian2_name'))
-        split_percentages = bool(guardian_number and profile and has_g2)
-        g1_percent = guardian1_percent(profile) if profile else dec(100)
-        
+        # Every amount comes from core/billing.py, so the page can't disagree
+        # with what the statement charges.
+        shares = None
+        if guardian_number and line_shares:
+            shares = [line_shares[str(e['id'])] for e in entries]
+        elif guardian_number and profile:
+            shares = payer_lines(entries, profile).get(guardian_number)
+
         # First pass: check if any entries have tax and build line items
         has_tax = False
         line_items = []
         
-        for entry in entries:
+        for index, entry in enumerate(entries):
             entry_class = entry.get('class', '')
             
             if entry_class == 'session':
@@ -449,64 +455,27 @@ class StatementPDFGenerator:
                     service = 'Consultation'
                 duration = entry.get('duration', 0)
                 duration_str = f"{duration} mins." if duration else ''
-                base = entry.get('base_fee', 0) or 0
-                fee = entry.get('fee', 0) or 0
                 tax_rate = entry.get('tax_rate', 0) or 0
             elif entry_class == 'absence':
                 date_ts = entry.get('absence_date', 0)
                 service = entry.get('description', 'Absence')
                 duration_str = '—'
-                base = entry.get('base_fee', 0) or 0
-                fee = entry.get('fee', 0) or 0
                 tax_rate = entry.get('tax_rate', 0) or 0
             elif entry_class == 'item':
                 date_ts = entry.get('item_date', 0)
                 service = entry.get('description', 'Item')
                 duration_str = '—'
-                base = entry.get('base_price', 0) or 0
-                fee = entry.get('fee', 0) or 0
                 tax_rate = entry.get('tax_rate', 0) or 0
             else:
                 continue
             
-            # All line-item arithmetic in Decimal (CODE_REVIEW.md M1)
-            fee = quantize_cents(fee)
-            base = quantize_cents(base)
+            if shares is not None:
+                fee, base = (quantize_cents(part) for part in shares[index])
+            else:
+                fee = entry_fee(entry)
+                base = fee - entry_tax(entry)
             tax_rate = dec(tax_rate)
-
-            # Apply guardian split if applicable
-            if guardian_number and entry_class == 'item' and entry.get('guardian1_amount') is not None:
-                # Use explicit amount for this guardian
-                if guardian_number == 1:
-                    fee = quantize_cents(entry.get('guardian1_amount') or 0)
-                else:
-                    fee = quantize_cents(entry.get('guardian2_amount') or 0)
-                # Recalculate base from fee using tax_rate
-                if tax_rate > 0:
-                    base = quantize_cents(fee / (1 + tax_rate / 100))
-                else:
-                    base = fee
-            elif split_percentages:
-                # Per-line percentage split; guardian 2 gets the exact
-                # remainder so G1 + G2 always equals the full line (and
-                # the statement totals match the portion amounts computed
-                # by core.billing.split_guardian_amounts).
-                # The clamp follows the line's SIGN, exactly as in
-                # split_guardian_amounts: on a credit line (a negative item)
-                # a bare min() hands guardian 1 the whole amount, and the
-                # PDF's lines then disagree with the portion it is billing.
-                def _share(amount):
-                    part = quantize_cents(amount * g1_percent / 100)
-                    return min(part, amount) if amount >= 0 else max(part, amount)
-                g1_fee = _share(fee)
-                g1_base = _share(base)
-                if guardian_number == 1:
-                    fee, base = g1_fee, g1_base
-                else:
-                    fee, base = fee - g1_fee, base - g1_base
-
-            # Calculate tax amount
-            tax_amount = line_tax(fee, base)
+            tax_amount = fee - base
             
             if tax_rate > 0 or tax_amount != 0:
                 has_tax = True
@@ -840,7 +809,9 @@ class StatementPDFGenerator:
         story.extend(self._build_bill_to(bill_to))
         
         # Line items table
-        table, total = self._build_line_items_table(entries, settings['currency'], guardian_number, profile)
+        table, total = self._build_line_items_table(
+            entries, settings['currency'], guardian_number, profile,
+            json.loads(portion['line_shares']) if portion['line_shares'] else None)
         story.append(table)
 
         # Balance forward (display-only). Computed at render time — the copy
@@ -1154,30 +1125,24 @@ def generate_client_report_pdf(db, client_id, start_date=None, end_date=None,
             if entry.get('is_consultation', 0) and description == 'Psychotherapy':
                 description = 'Consultation'
             duration = entry.get('duration', 0)
-            base_fee = entry.get('base_fee', 0) or 0
-            fee = entry.get('fee', 0) or 0
         elif entry_class == 'item':
             entry_date = entry.get('item_date', 0)
             description = entry.get('description', 'Item')
             duration = None
-            base_fee = entry.get('base_price', 0) or 0
-            fee = entry.get('fee', 0) or 0
         elif entry_class == 'absence':
             entry_date = entry.get('absence_date', 0)
             description = f"Absence - {entry.get('description', 'Cancelled')}"
             duration = None
-            base_fee = entry.get('base_fee', 0) or 0
-            fee = entry.get('fee', 0) or 0
         else:
             continue
         
         date_str = datetime.fromtimestamp(entry_date).strftime('%Y-%m-%d') if entry_date else ''
         duration_str = f"{duration} mins." if duration else ''
 
-        # Decimal money arithmetic (CODE_REVIEW.md M1)
-        fee = quantize_cents(fee)
-        base_fee = quantize_cents(base_fee)
-        tax_amount = line_tax(fee, base_fee)
+        # The amounts the statement bills, from core/billing.py
+        fee = entry_fee(entry)
+        tax_amount = entry_tax(entry)
+        base_fee = fee - tax_amount
 
         total_base += base_fee
         total_tax += tax_amount

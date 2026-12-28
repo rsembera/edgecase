@@ -91,64 +91,67 @@ def item_shares_problem(fee, guardian1, guardian2) -> Optional[str]:
     return None
 
 
+def line_shares(entry: Dict[str, Any], g1_percent) -> Tuple[Tuple[Decimal, Decimal], ...]:
+    """One line divided between two guardians: ((fee, base), (fee, base)).
+
+    An item with its own shares uses those; anything else is split by
+    percentage. Guardian 2 always gets the exact remainder, of the fee and of
+    the base before tax, so both columns of the two statements add up to the
+    line. Odd cents go to guardian 2.
+    """
+    fee = entry_fee(entry)
+    base = fee - entry_tax(entry)
+    if entry.get('class') == 'item' and entry.get('guardian1_amount') is not None:
+        g1_fee = quantize_cents(dec(entry.get('guardian1_amount')))
+        g2_fee = quantize_cents(dec(entry.get('guardian2_amount')))
+        g1_base = quantize_cents(g1_fee * base / fee) if fee else g1_fee
+    else:
+        def share(amount):
+            part = quantize_cents(amount * g1_percent / 100)
+            # Guardian 1's share never exceeds the line. The comparison
+            # follows the line's SIGN: items may be negative, and a bare
+            # min() on a credit hands guardian 1 all of it.
+            return min(part, amount) if amount >= 0 else max(part, amount)
+        g1_fee, g1_base = share(fee), share(base)
+        g2_fee = fee - g1_fee
+    return (g1_fee, g1_base), (g2_fee, base - g1_base)
+
+
+def payer_lines(entries: List[Dict[str, Any]],
+                profile: Dict[str, Any]) -> Dict[int, List[Tuple[Decimal, Decimal]]]:
+    """Each guardian's (fee, base) for every entry, in the order given.
+
+    The one place a guardian's share is worked out. The statement's amounts,
+    its PDF and the tax in its payments all come from here.
+    """
+    if not (profile.get('has_guardian2') and profile.get('guardian2_name')):
+        # A sole guardian pays everything, whatever split an item still holds
+        # from when there were two (CODE_REVIEW.md H3).
+        return {1: [(entry_fee(e), entry_fee(e) - entry_tax(e)) for e in entries]}
+    percent = guardian1_percent(profile)
+    pairs = [line_shares(e, percent) for e in entries]
+    return {1: [first for first, _ in pairs], 2: [second for _, second in pairs]}
+
+
 def split_guardian_amounts(entries: List[Dict[str, Any]],
                            profile: Dict[str, Any],
                            total: Decimal) -> List[Tuple[int, Decimal]]:
-    """Compute guardian portions for a minor's statement.
+    """What each guardian owes on a minor's statement.
 
-    Items with explicit guardian amounts use those; everything else is
-    split by guardian1_pays_percent, with guardian 2 receiving the EXACT
-    remainder (so the portions always sum to the percentage total —
-    odd cents go to guardian 2 by construction).
-
-    Returns a list of (guardian_number, amount) with amount > 0, except
-    guardian 1 is always present (even at 0 due) to carry the billing
-    relationship.
+    Returns (guardian_number, amount) pairs. Guardian 1 is always present,
+    even at 0 due, to carry the billing relationship; guardian 2 only when
+    their amount isn't zero. Amounts are not floored at zero: with credits, a
+    net-negative share is a real position, and flooring it would break the
+    guarantee that the portions add up to the statement.
     """
-    has_g2 = bool(profile.get('has_guardian2') and profile.get('guardian2_name'))
-
-    if not has_g2:
-        # Single guardian pays the full statement amount; the percent
-        # field is hidden in the UI in this case (CODE_REVIEW.md H3).
+    lines = payer_lines(entries, profile)
+    if 2 not in lines:
         return [(1, quantize_cents(total))]
-
-    g1_percent = guardian1_percent(profile)
-
-    g1_explicit = Decimal('0.00')
-    g2_explicit = Decimal('0.00')
-    g1_from_percent = Decimal('0.00')
-    g2_from_percent = Decimal('0.00')
-
-    for e in entries:
-        if e.get('class') == 'item' and e.get('guardian1_amount') is not None:
-            g1_explicit += quantize_cents(dec(e.get('guardian1_amount')))
-            g2_explicit += quantize_cents(dec(e.get('guardian2_amount')))
-        else:
-            # Split PER LINE ITEM so the itemized statement PDFs (which
-            # show each guardian's share per line) sum to exactly these
-            # portion amounts. Guardian 2 gets the exact remainder of
-            # each line, so g1 + g2 always equals the line fee.
-            fee = entry_fee(e)
-            g1_line = quantize_cents(fee * g1_percent / 100)
-            # Sanity clamp: guardian 1's share never exceeds the line. The
-            # comparison has to follow the line's SIGN — items may be
-            # negative (the item form's "Use negative amounts for credits"),
-            # and a bare min() on a credit line hands guardian 1 the whole
-            # amount instead of their percentage, so a $100 charge splits
-            # 50/50 but a $100 credit does not.
-            g1_line = min(g1_line, fee) if fee >= 0 else max(g1_line, fee)
-            g1_from_percent += g1_line
-            g2_from_percent += fee - g1_line
-
-    g1_amount = quantize_cents(g1_explicit + g1_from_percent)
-    # Not floored at zero: once credits exist, a net-negative share is a
-    # real position (guardian 2 is owed money), and flooring it would break
-    # the guarantee that the portions sum to the statement total.
-    g2_amount = quantize_cents(g2_explicit + g2_from_percent)
-
-    portions = [(1, g1_amount)]
-    if to_cents(g2_amount) != 0:
-        portions.append((2, g2_amount))
+    portions = []
+    for number, shares in lines.items():
+        amount = quantize_cents(sum((fee for fee, _ in shares), Decimal('0.00')))
+        if number == 1 or to_cents(amount) != 0:
+            portions.append((number, amount))
     return portions
 
 

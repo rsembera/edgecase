@@ -584,10 +584,18 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
             write_off_reason TEXT,
             write_off_date INTEGER,
             write_off_note TEXT,
+            line_shares TEXT,
             FOREIGN KEY (statement_entry_id) REFERENCES entries(id),
             FOREIGN KEY (client_id) REFERENCES clients(id)
         )
         """)
+
+        # What this guardian was billed for each line, as it stood when the
+        # statement was generated: {entry id: [fee, base]} as JSON. NULL on a
+        # client's own statement and on any made before 2.1.
+        cursor.execute("PRAGMA table_info(statement_portions)")
+        if 'line_shares' not in {row[1] for row in cursor.fetchall()}:
+            cursor.execute("ALTER TABLE statement_portions ADD COLUMN line_shares TEXT")
 
         # Payment Allocations (one payment settling one or more portions).
         #

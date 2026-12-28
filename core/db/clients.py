@@ -214,7 +214,10 @@ class ClientMixin:
                   f"OR e.statement_id IN {mine} "
                   f"OR ({unowned} AND e.source IN ({marks})))",
                   (client_id, client_id, *numbers))
-        refund = (f"(e.statement_id IN {mine} OR (e.statement_id IS NULL "
+        # Until 2.1, writing off a statement as uncollectible booked an expense
+        # against it. No money went back to the client.
+        refund = (f"((e.statement_id IN {mine} "
+                  f"AND COALESCE(e.description, '') != 'Uncollectible') OR (e.statement_id IS NULL "
                   f"AND e.payee_id IN (SELECT id FROM payees WHERE name IN ({marks}))))",
                   (client_id, *numbers))
         return income, refund

@@ -2031,3 +2031,17 @@ off an unpaid statement therefore changes neither income nor expenses.
 "Uncollectible" used to book a Bad Debt expense, which deducted money that had
 never been counted. Expenses booked that way before this date are not removed
 automatically, because they are ledger records the user may have reported.
+
+---
+
+## 2026-12-28 — A guardian's statement is fixed when it is generated
+
+Each guardian's share of every line is saved with the statement
+(`statement_portions.line_shares`), and its PDF and the tax in its payments
+are read from there. They used to be worked out again from the profile, which
+may have changed since. `payer_lines()` in `core/billing.py` is the only place
+a share is calculated.
+
+Statements from before 2.1 have nothing saved and still use the profile.
+Filling the column in for them was rejected: the split they were made with is
+not recorded anywhere, so it would have been a guess written down as a fact.

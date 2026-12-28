@@ -5,10 +5,11 @@ Extracted from the statements.py blueprint split.
 from flask import request, jsonify
 from datetime import datetime
 import calendar
+import json
 import time
 from core.money import dec, money_float, to_cents
 from core.billing import (compute_statement_totals, entry_fee, item_shares_problem,
-                          split_guardian_amounts)
+                          payer_lines, split_guardian_amounts)
 from web.blueprints.statements.common import statements_bp, get_db
 
 
@@ -370,14 +371,17 @@ def generate_statements():
             # the exact remainder to guardian 2; single guardian (H3) pays
             # the full statement amount. Computed above (negative-portion
             # check) and reused here.
+            lines = payer_lines(entries, profile)
             for guardian_number, amount in split_portions:
                 cursor.execute("""
                     INSERT INTO statement_portions (
                         statement_entry_id, client_id, guardian_number,
-                        amount_due, amount_paid, status, created_at
-                    ) VALUES (?, ?, ?, ?, 0, 'ready', ?)
+                        amount_due, amount_paid, status, created_at, line_shares
+                    ) VALUES (?, ?, ?, ?, 0, 'ready', ?, ?)
                 """, (statement_id, client_id, guardian_number,
-                      money_float(amount), now))
+                      money_float(amount), now,
+                      json.dumps({e['id']: [str(fee), str(base)] for e, (fee, base)
+                                  in zip(entries, lines[guardian_number], strict=True)})))
                 _apply_credit(db, cursor, client_id, guardian_number,
                               cursor.lastrowid, amount, total, total_tax, now)
         else:

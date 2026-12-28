@@ -169,8 +169,8 @@ function autoPopulateGuardianSplit() {
     
     // Use profile percentages for split
     // Round g1 to 2 decimals, g2 gets remainder to ensure exact total
-    const g1 = Math.round(total * guardian1Percent) / 100;
-    const g2 = Math.round((total - g1) * 100) / 100;
+    const g1 = roundCents(total * guardian1Percent / 100);
+    const g2 = roundCents(total - g1);
     
     g1Input.value = g1.toFixed(2);
     g2Input.value = g2.toFixed(2);

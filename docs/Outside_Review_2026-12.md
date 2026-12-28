@@ -18,8 +18,7 @@ the address and service on attendance reports. A Communication's files
 always travel with it in an export.
 
 **Part 4, billing, first pass:** by Gemini, which read the code but could not
-run it. Claims and outcomes are at the end of this file. A review that runs
-the code is still to come.
+run it. Second pass by ChatGPT, which did. Both are at the end of this file.
 
 ---
 
@@ -645,3 +644,29 @@ delivered.
 | 8 | A session with a total and no base price is recorded as all tax | **Cannot happen through the forms:** the base is filled in from the total |
 | 9 | Writing off as a billing error strands a part payment or applied credit, and the client is charged twice | **Real, fixed.** The most serious |
 | 10 | Writing off as uncollectible books a Bad Debt expense for income that was never booked | **Real, fixed.** Richard decided: nothing is booked. Old entries are left alone |
+
+---
+
+# EdgeCase Equalizer · Billing, second pass
+
+28 December 2026, by ChatGPT, from commit `e6f8107`, running the code. Its
+file of 36 tests was run here on `382ef3d`, after the first pass's fixes: 14
+failed. Its tests are kept in `tests/test_outside_review_billing_2.py`.
+
+| # | Rating | Finding | Outcome |
+|---|---|---|---|
+| 1 | High | Correcting a part-paid statement loses the payment | Fixed in the first pass |
+| 2 | High | Reversing a payment revives a cancelled statement | Fixed in the first pass for corrected statements; fixed now for the other write-offs |
+| 3 | High | A guardian who owes $0 blocks a correction | **Fixed** |
+| 4 | High | Changing the split changes a statement already generated | **Fixed** |
+| 5 | High | Removing the second guardian leaves an old item split on the PDF | **Fixed** |
+| 6 | High | A credit's tax stays on the bill | Fixed in the first pass |
+| 7 | High | A bad debt shows as a refund on the Payment Record | Fixed for new write-offs in the first pass, for old ones now |
+| 8 | High | Ticking Consultation early saves a paid one as free | **Fixed** |
+| 9 | High | An item or absence with only a base price prints as $0 | **Fixed.** Needs an entry the forms no longer make |
+| 10 | Medium | The forms round half a cent down | **Fixed** |
+| 11 | Medium | Tax collected can be a cent out | Fixed in the first pass |
+| 12 | Medium | Two guardians' item tax can lose a cent on the PDFs | **Fixed** |
+| 13 | Medium | An equal credit can leave a guardian a cent out and block billing | **Fixed** |
+| 14 | Medium | To-date figures include future entries | **Fixed** |
+| Design | | Whose tax has been collected? | **Changed as suggested:** each guardian's payment carries the tax on their own statement |

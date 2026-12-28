@@ -231,14 +231,25 @@ class AllocationMixin:
         payment rounded on its own could leave it a cent out: $113 with $13
         tax, paid in three, came to $12.99.
         """
+        import json
         from core.billing import prorata_tax
+        cursor.execute("SELECT statement_entry_id, amount_due, line_shares "
+                       "FROM statement_portions WHERE id = ?", (portion_id,))
+        statement_id, due, shares = cursor.fetchone()
+        scope, scope_id = "sp.statement_entry_id = ?", statement_id
+        if shares:
+            # A guardian's payment carries the tax on that guardian's own
+            # statement, which is what they were shown and paid.
+            scope, scope_id = "sp.id = ?", portion_id
+            statement_total = due
+            statement_tax = sum((dec(fee) - dec(base)
+                                 for fee, base in json.loads(shares).values()), dec(0))
         alone = prorata_tax(amount, statement_tax, statement_total)
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT pa.amount, pa.tax_amount FROM payment_allocations pa
             JOIN statement_portions sp ON pa.portion_id = sp.id
-            WHERE sp.statement_entry_id =
-                (SELECT statement_entry_id FROM statement_portions WHERE id = ?)
-        """, (portion_id,))
+            WHERE {scope}
+        """, (scope_id,))
         paid = taxed = Decimal('0.00')
         for before, tax in cursor.fetchall():
             paid += dec(before)

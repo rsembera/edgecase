@@ -407,7 +407,7 @@ def reverse_payment():
         reversed_portions = []
         for alloc in portion_allocs:
             cursor.execute("""
-                SELECT id, amount_due, amount_paid, date_sent
+                SELECT id, amount_due, amount_paid, date_sent, status
                 FROM statement_portions WHERE id = ?
             """, (alloc['portion_id'],))
             portion_row = cursor.fetchone()
@@ -425,8 +425,12 @@ def reverse_payment():
                 new_paid = dec(0)
 
             # record_payment only writes against 'sent' or 'partial'
-            # portions, so anything this route touches was sent.
-            if to_cents(new_paid) == 0:
+            # portions, so anything this route touches was sent. One written
+            # off since then stays written off: reopening it would ask for
+            # money that was given up, or already billed again.
+            if portion['status'] == 'written_off':
+                new_status = 'written_off'
+            elif to_cents(new_paid) == 0:
                 new_status = 'sent'
             else:
                 new_status = 'partial'
@@ -556,6 +560,16 @@ def write_off_statement():
     #    guardian's portion still stands would put the same sessions on a
     #    second statement while the first is still being collected.
     if reason == 'billing_error':
+        # A guardian who owed nothing on this statement has nothing to write
+        # off, and must not hold up the correction. Theirs is cancelled along
+        # with the one that is.
+        cursor.execute("""
+            UPDATE statement_portions
+            SET status = 'written_off', write_off_reason = 'billing_error',
+                write_off_date = ?
+            WHERE statement_entry_id = ? AND status != 'written_off'
+            AND amount_due = 0 AND COALESCE(amount_paid, 0) = 0
+        """, (now, portion['statement_entry_id']))
         cursor.execute("""
             SELECT COUNT(*) FROM statement_portions
             WHERE statement_entry_id = ?

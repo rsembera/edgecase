@@ -1,5 +1,42 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 4: billing (by ChatGPT, running the code)
+
+Fourteen defects and one design question, reported against `e6f8107`. Five
+were already fixed by the first pass below; the rest are fixed here, the
+design question included.
+
+- **A guardian's statement keeps the split it was made with.** Its PDF read
+  the split from the profile as it was now, so changing 60/40 to 20/80
+  changed what an existing statement asked for, but not what EdgeCase
+  expected. Each guardian's share of every line is saved when the statement
+  is generated (new column `statement_portions.line_shares`). Statements made
+  earlier don't have it and still follow the profile.
+- **Going from two guardians to one** no longer leaves an item's old split on
+  the PDF, which asked for $30 of a $100 bill.
+- **A guardian with a 0% share no longer blocks a billing-error correction.**
+  The sessions stayed on the cancelled statement and were never billed again.
+- **Reversing a payment leaves a written-off statement written off.** It
+  reopened the statement for the full amount.
+- **Tax is rounded properly in the forms:** $100.50 plus 13% is $113.57, not
+  $113.56. Only fees with tax were affected.
+- Ticking Consultation on an existing session before the page had finished
+  loading saved it as free.
+- Year-to-date and month-to-date figures on the Ledger page leave out entries
+  dated ahead.
+- Old items and absences with a base price and no total print the amount they
+  are billed at, not $0.
+- Guardians' base and tax columns add up to the cent, an equal credit cancels
+  a charge for both, and a guardian's payment carries the tax on that
+  guardian's own statement.
+- Bad Debt entries booked by earlier versions are not shown as refunds on a
+  client's Payment Record.
+
+Each guardian's share is now worked out in one place, `payer_lines()` in
+`core/billing.py`; the statement and its PDF each had their own version.
+
+Tests: `tests/test_outside_review_billing_2.py`, the reviewer's 36 plus ours.
+
 ### 2026-12-28 — Installing from source works again
 
 - **Following the README gave an app that would not start:** Flask-WTF was

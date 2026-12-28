@@ -95,6 +95,18 @@ function autoResizeTextarea(textarea, maxHeight = 600) {
 // ============================================================
 
 /**
+ * Round to cents, half away from zero, the same as core/money.py.
+ * toFixed() rounds the binary value, so 100.50 + 13% (113.565) came out as
+ * 113.56. Fourteen digits is where the amount as typed comes back.
+ * @param {number} amount
+ * @returns {number}
+ */
+function roundCents(amount) {
+    const cents = Number((Math.abs(amount) * 100).toPrecision(14));
+    return Math.sign(amount) * Math.round(cents) / 100;
+}
+
+/**
  * Three-way fee calculation: editing base or tax recomputes the total;
  * editing the total back-computes the base.
  * @param {HTMLInputElement} baseInput - Base fee input
@@ -109,11 +121,11 @@ function calculateThreeWayFee(baseInput, taxInput, totalInput, changedField) {
     const total = parseFloat(totalInput.value) || 0;
 
     if (changedField === 'base' || changedField === 'tax') {
-        const calculatedTotal = base * (1 + taxRate / 100);
+        const calculatedTotal = roundCents(base * (1 + taxRate / 100));
         totalInput.value = calculatedTotal.toFixed(2);
         return calculatedTotal;
     } else if (changedField === 'total') {
-        const calculatedBase = taxRate > 0 ? total / (1 + taxRate / 100) : total;
+        const calculatedBase = roundCents(taxRate > 0 ? total / (1 + taxRate / 100) : total);
         baseInput.value = calculatedBase.toFixed(2);
         return total;
     }

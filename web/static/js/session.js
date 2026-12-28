@@ -180,10 +180,10 @@ fetch('/api/practice_info')
             consultationTotal = data.info.consultation_fee || '0.00';
             consultationDuration = data.info.consultation_duration || '20';
         }
-        // A new form whose box was ticked before the settings arrived. Never
-        // an existing entry, which shows what was saved, and never over
-        // something typed in the meantime.
-        if (!isEdit && consultationCheckbox.checked && consultationFieldsUntouched()) {
+        // The box was ticked before the settings arrived. Never a saved
+        // consultation just opened, which shows what was saved, and never
+        // over something typed in the meantime.
+        if ((!isEdit || consultationFilled !== null) && consultationCheckbox.checked && consultationFieldsUntouched()) {
             fillConsultationFields();
         }
     })

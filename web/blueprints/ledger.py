@@ -87,7 +87,10 @@ def ledger():
             month_name = entry_dt.strftime('%B')
             amount = entry.get('total_amount', 0) or 0
             
-            if year == current_year:
+            # To date: an entry dated ahead is listed, but not counted yet.
+            to_date = entry_dt.date() <= now.date()
+
+            if to_date and year == current_year:
                 if entry['ledger_type'] == 'income':
                     ytd_income += amount
                 elif entry['ledger_type'] == 'expense':
@@ -97,7 +100,7 @@ def ledger():
                         ytd_expenses_by_category[cat_name] = 0
                     ytd_expenses_by_category[cat_name] += amount
             
-            if year == current_year and month == current_month:
+            if to_date and year == current_year and month == current_month:
                 if entry['ledger_type'] == 'income':
                     mtd_income += amount
                 elif entry['ledger_type'] == 'expense':

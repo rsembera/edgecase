@@ -465,6 +465,7 @@ CREATE TABLE statement_portions (
     write_off_reason TEXT,
     write_off_date INTEGER,
     write_off_note TEXT,
+    line_shares TEXT,
     FOREIGN KEY (statement_entry_id) REFERENCES entries(id),
     FOREIGN KEY (client_id) REFERENCES clients(id)
 );
@@ -473,6 +474,10 @@ CREATE TABLE statement_portions (
 **Key Fields:**
 - `guardian_number`: NULL for client paying directly, 1 or 2 for guardian splits
 - `amount_due`: Total amount for this portion
+- `line_shares`: guardian portions only: what this guardian was billed for each
+  line when the statement was generated, as JSON `{entry id: [fee, base]}`.
+  The PDF prints these, so a later change to the split can't alter it. NULL on
+  statements made before 2.1
 - `amount_paid`: Running total of payments received — and of credit applied
   at generation time (see payment_allocations)
 - `status`: 'ready', 'sent', 'partial', 'paid', 'written_off'
