@@ -15,7 +15,6 @@ import subprocess
 import sys
 import time
 import urllib.error
-import urllib.request
 
 import pytest
 from pypdf import PdfReader
@@ -60,7 +59,7 @@ class Pair:
                                              r.headers, io.BytesIO(r.data))
             return io.BytesIO(r.data)
 
-        patch.setattr(urllib.request, "urlopen", dispatch)
+        patch.setattr("core.airlock_client._opener.open", dispatch)
         flow._configure(db, {"admin": "http://127.0.0.1:8094", "key": key,
                              "public": "http://127.0.0.1:8093"})
 

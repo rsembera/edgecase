@@ -41,6 +41,17 @@ def valid_admin_key(key: str) -> bool:
     return bool(_ADMIN_KEY.match(key or ""))
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """AirLock never redirects. Following one would take the admin key to
+    whatever address the reply named."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirects)
+
+
 class AirLockConnectionError(Exception):
     """The server could not be reached or refused the request. The message
     is safe to show to the practitioner. status: the HTTP status, if the
@@ -84,7 +95,7 @@ class AirLockClient:
                      "Content-Type": "application/json",
                      "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -162,7 +173,7 @@ class AirLockClient:
                         and isinstance(sub["envelope"], str)
                         and len(sub["envelope"]) <= MAX_ENVELOPE_BYTES):
                     raise ValueError("not a submission")
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 raise AirLockConnectionError(
                     "The AirLock server sent an unreadable reply.") from None
             out.append(sub)

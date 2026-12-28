@@ -10,6 +10,7 @@ decrypts again, writes the client file in one transaction, and only then asks
 the server to delete them. A crash anywhere before that leaves the
 submissions on the server to be reviewed again.
 """
+import hashlib
 import time
 
 from flask import (Blueprint, current_app, jsonify, redirect, render_template, request,
@@ -50,6 +51,8 @@ MESSAGES = {
                                     'invitation.'),
 }
 
+
+YEAR_2100 = 4102444800
 
 FORMS_GONE = ('The forms are no longer on the AirLock server, which removes forms that were '
               'not imported within 30 days. The client will need to fill them in again.')
@@ -108,6 +111,8 @@ def _fetch():
     client = airlock_client.client_from_settings(db)
     by_inv, unmatched = {}, []
     for sub in client.list_submissions():
+        if not 0 < sub['received_at'] < YEAR_2100:
+            sub['received_at'] = 0      # not a time; the review screen says so
         inv = db.get_intake_invitation_by_hash(sub['token_hash'])
         if inv is None:
             unmatched.append(sub)
@@ -121,7 +126,16 @@ def _fetch():
         if sub['form'] in inv['required_forms']:
             db.record_intake_form_received(inv['id'], sub['form'])
         by_inv.setdefault(inv['id'], []).append(sub)
+    db.airlock_prune_retired_keys()
     return by_inv, unmatched
+
+
+def _digest(subs):
+    """What the review screen showed. Import fetches the forms again, and the
+    server must not be able to swap them for others in between."""
+    whole = sorted((s['form'], s['config_version'], s['consent_version'], s['envelope'])
+                   for s in subs)
+    return hashlib.sha256(repr(whole).encode('utf-8')).hexdigest()
 
 
 def _open(inv, subs):
@@ -132,7 +146,12 @@ def _open(inv, subs):
     A consent is also checked against EdgeCase's own record of the texts it
     has sent out (ai.consent_version_problem); one that fails is still
     returned, so the review can show what it says, but it cannot be imported."""
-    keys = db.airlock_private_keys()
+    # Only the key this invitation was issued under. The envelope names its own
+    # key, and an older one still held here would open it too: whoever can
+    # write to the server could point a new link at a key from before the
+    # hybrid encryption, and nobody would see that half of it was gone.
+    keys = {kid: pem for kid, pem in db.airlock_private_keys().items()
+            if kid == inv['key_id']}
     intake = consent = None
     versions, received, problems = {}, 0, []
     latest = {}
@@ -172,6 +191,8 @@ def _open(inv, subs):
             # shown and where Discard is.
             current_app.logger.exception('AirLock: unexpected error opening the %s form', form)
             problems.append(f'The {form} form could not be read.')
+    if any(not sub['received_at'] for sub in latest.values()):
+        problems.append('The server gave no usable time of arrival.')
     for form in inv['required_forms']:
         if form not in latest:
             problems.append(f'The {form} form has not arrived.')
@@ -372,10 +393,12 @@ def review(invitation_id):
         # that is where Discard is; otherwise the row could never be cleared.
         return _render_review(inv, None, None, 0, [FORMS_GONE])
     intake, consent, versions, received, problems = _open(inv, by_inv[invitation_id])
-    return _render_review(inv, intake, consent, received, problems)
+    return _render_review(inv, intake, consent, received, problems,
+                          digest=_digest(by_inv[invitation_id]))
 
 
-def _render_review(inv, intake, consent, received, problems, error=None, status=200):
+def _render_review(inv, intake, consent, received, problems, error=None, status=200,
+                   digest=''):
     client = db.get_client(inv['client_id']) if inv.get('client_id') else None
     if intake and client is None:
         problems = list(problems) + ['This invitation is not linked to a client file, so '
@@ -383,7 +406,7 @@ def _render_review(inv, intake, consent, received, problems, error=None, status=
                                      'new one from the client file.']
     rows = review_rows(db, client['id'], intake, inv['is_minor']) if intake and client else []
     return render_template(
-        'airlock_review.html', inv=inv, intake=intake, consent=consent, client=client,
+        'airlock_review.html', digest=digest, inv=inv, intake=intake, consent=consent, client=client,
         rows=rows, changed=sum(r['status'] in ('new', 'changed') for r in rows),
         received_fmt=_fmt(received), problems=problems, error=error,
         can_import=bool(intake) and client is not None and not problems and
@@ -408,14 +431,22 @@ def do_import(invitation_id):
         return redirect(url_for('airlock.invitations', msg='not_ready'))
     intake, consent, versions, received, problems = _open(inv, subs)
     if problems or not intake:
-        return _render_review(inv, intake, consent, received, problems, status=400)
+        return _render_review(inv, intake, consent, received, problems, status=400,
+                              digest=_digest(subs))
+    if request.form.get('reviewed') and request.form['reviewed'] != _digest(subs):
+        return _render_review(inv, intake, consent, received, [], status=409,
+                              digest=_digest(subs), error=(
+            'Nothing was imported: the forms on the server are not the ones you were '
+            'looking at. These are the ones there now. If you did not expect that, ask '
+            'the client before importing them.'))
     try:
         client_id = import_client(
             db, invitation_id, intake, consent, received_at=received, versions=versions,
             keep=request.form.getlist('keep'))
     except AirLockImportError as e:
         return _render_review(inv, intake, consent, received, [],
-                              error='; '.join(e.problems), status=400)
+                              error='; '.join(e.problems), status=400,
+                              digest=_digest(subs))
 
     cleanup_ok = True
     client = airlock_client.client_from_settings(db)

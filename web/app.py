@@ -236,11 +236,12 @@ app.config['WTF_CSRF_CHECK_DEFAULT'] = False  # We'll check manually for forms o
 def csrf_protect_forms():
     """Apply CSRF protection to form submissions, not JSON/fetch APIs."""
     if request.method in ['POST', 'PUT', 'DELETE', 'PATCH']:
-        content_type = request.content_type or ''
         # Skip CSRF for JSON API requests only. JSON is not a CORS "simple"
         # content type, so a cross-origin JSON POST requires a preflight that
         # same-origin policy blocks — the exemption is safe.
-        if 'application/json' in content_type:
+        # The type itself, not a search for the words: "application/x-www-form-
+        # urlencoded; application/json" is still a form.
+        if request.mimetype == 'application/json':
             return
         # NOTE: multipart/form-data is deliberately NOT exempt (CODE_REVIEW M4).
         # Multipart IS a CORS "simple" type — a plain cross-origin <form> can

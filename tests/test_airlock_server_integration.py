@@ -179,9 +179,10 @@ def test_wrong_admin_key_is_reported(client, app_db, airlock):
 STATIC = AIRLOCK_REPO / "airlock" / "static"
 
 PAGE_CRYPTO_JS = r"""
+import { readFileSync } from 'node:fs';
 import { buildAad, encryptEnvelope, tokenHash } from './crypto.js';
 import { consentBlocks } from './consent.js';
-const a = JSON.parse(process.argv[2]);
+const a = JSON.parse(readFileSync(0, 'utf8'));
 const aad = buildAad(await tokenHash(a.token), a.form, a.cv, a.consentv);
 console.log(JSON.stringify({
   hash: await tokenHash(a.token),
@@ -197,7 +198,7 @@ def _run_page_modules(tmp_path, **args):
         (tmp_path / name).write_text((STATIC / name).read_text())
     script = tmp_path / "page.mjs"
     script.write_text(PAGE_CRYPTO_JS)
-    out = subprocess.run(["node", str(script), json.dumps(args)], capture_output=True,
+    out = subprocess.run(["node", str(script)], input=json.dumps(args), capture_output=True,
                          text=True, timeout=30, check=True)
     return json.loads(out.stdout)
 

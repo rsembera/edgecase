@@ -35,7 +35,7 @@
                 </div>
                 <div class="group-actions">
                     <a href="{{ url_for('links.edit_link_group', group_id=group.id) }}" class="btn-edit-link" title="Edit group">Edit</a>
-                    <button onclick="deleteGroup({{ group.id }}, '{% if group.members|length == 2 %}{{ group.members[0].first_name }} {% if group.members[0].middle_name %}{{ group.members[0].middle_name }} {% endif %}& {{ group.members[1].first_name }} {% if group.members[1].middle_name %}{{ group.members[1].middle_name }} {% endif %}{% else %}Link Group ({{ group.members|length }} clients){% endif %}')" class="btn-delete-link" title="Delete group">Delete</button>
+                    <button data-name="{% if group.members|length == 2 %}{{ group.members[0].first_name }} {% if group.members[0].middle_name %}{{ group.members[0].middle_name }} {% endif %}& {{ group.members[1].first_name }} {% if group.members[1].middle_name %}{{ group.members[1].middle_name }} {% endif %}{% else %}Link Group ({{ group.members|length }} clients){% endif %}" onclick="deleteGroup({{ group.id }}, this.dataset.name)" class="btn-delete-link" title="Delete group">Delete</button>
                 </div>
             </div>
             

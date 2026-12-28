@@ -35,6 +35,7 @@
             the forms are still added to the file.{% endif %}</p>
         <form method="post" action="{{ url_for('airlock.do_import', invitation_id=inv.id) }}" id="import-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="reviewed" value="{{ digest }}">
             <div class="al-table-wrap"><table class="al-table al-compare">
                 <thead><tr><th>Field</th><th>On file</th><th>Client’s answer</th><th></th></tr></thead>
                 <tbody>

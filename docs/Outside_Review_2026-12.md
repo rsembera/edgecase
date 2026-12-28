@@ -695,3 +695,36 @@ findings reproduced. Its tests are kept in
 | 11 | Low | A failed write leaves a partial file | **Fixed** |
 | 12 | Low | Forms can stay up to an hour past 30 days | Removed at 30 days rather than after; still checked hourly, and the README says so |
 | 13 | Low | The service won't start on an IPv6 private address | **Fixed** (server) |
+
+---
+
+# AirLock · Security review
+
+28 December 2026, from AirLock `690d3c2` and EdgeCase `6ce24c9`. Two separate
+reviews: **F**, by Fable (Claude, started without this project's history), which
+ran the code and wrote 43 tests; **G**, by Gemini, which read 26 files. Neither
+rated anything High. Fable also rebuilt `mlkem768.js` from its pinned packages
+and got the same file, byte for byte, and judged the way the two secrets are
+combined sound. 40 PIN guesses at once stopped at five.
+
+| By | Rating | Finding | Outcome |
+|---|---|---|---|
+| F, G | Medium | A form opens with any key EdgeCase holds, so a new link can be moved to an old P-256-only key | **Fixed** |
+| F, G | Medium | A long answer can't be imported | Fixed with the functional review |
+| F | Medium | A first name can run as script on Manage Links | **Fixed** |
+| G | Medium | Import doesn't check that the forms are the ones reviewed | **Fixed** |
+| G | Medium | Imported PDFs are on disk unencrypted for a moment | **Fixed,** and for uploads and statements too |
+| G | Medium | No IPv6 in the nginx setup | **Fixed** (server) |
+| F, G | Low | nginx's error log records addresses while the file says it doesn't | **Fixed** (server) |
+| G | Medium | The README has no firewall step; on some networks a neighbour could reach the admin port, though not without its key | **Fixed** (README) |
+| F | Low | Deleted forms stay in the database file, encrypted | **Fixed** (server) |
+| F | Low | An impossible time of arrival crashes the review | **Fixed** |
+| F, G | Low | EdgeCase follows redirects, with the admin key. (Gemini thought the key was dropped; Fable's test shows it wasn't) | **Fixed** |
+| F | Low | The CSRF check can be skipped with an odd Content-Type | **Fixed** |
+| F | Low | A name of invisible characters is accepted | **Fixed** |
+| F | Design | Retired keys are never deleted | **Changed:** deleted 31 days after their last link expires |
+| F | Design | A full rate-limit table refuses newcomers | **Changed** (server): the oldest entry goes |
+| F, G | Low | A guessable ntfy.sh topic can be read by anyone | README says to make it long and random |
+| G | Medium | The service won't start with a host name as its private address | **Not changed.** The README asks for the address |
+| F | Low | A form that can't be decrypted still marks the invitation complete | **Not changed.** That is what brings it to the review screen, which says so and offers Discard; ignoring it would hide a problem |
+| F | Design | Changing the server's address should ask for the admin key again | **Not changed.** Only the practitioner can change it, and the key is shown once, so it would mean making a new one |

@@ -16,7 +16,6 @@ from pathlib import Path
 from datetime import date
 import pytest
 from tests.test_payment_record_filter import _make_statement, _make_portion
-from werkzeug.datastructures import FileStorage
 import sqlcipher3
 
 DAY = "2026-06-19"
@@ -233,12 +232,15 @@ def test_failed_note_write_is_atomic(client, app_db, cid, monkeypatch, draft):
 
 @pytest.fixture
 def fail_second_file(monkeypatch):
-    original = FileStorage.save
-    def write(self, *args, **kwargs):
-        if self.filename == "two.txt":
+    original = Path.write_bytes
+    written = []
+    def write(self, data):
+        written.append(self)
+        if len(written) == 2:
+            original(self, data[:1])        # a full disk stops partway
             raise OSError("simulated file write failure")
-        return original(self, *args, **kwargs)
-    monkeypatch.setattr(FileStorage, "save", write)
+        return original(self, data)
+    monkeypatch.setattr(Path, "write_bytes", write)
 
 
 @pytest.mark.parametrize("kind,form", [("communication", COMM), ("item", ITEM), ("upload", UPLOAD)])

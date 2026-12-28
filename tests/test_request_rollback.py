@@ -48,15 +48,15 @@ def _committed_count(app_db, sql):
 
 def test_failed_request_leaves_nothing_for_the_next_one_to_commit(
         client, app_db, monkeypatch):
-    import web.blueprints.statements.delivery as delivery
+    from pathlib import Path
 
     portion_id = _seed_ready_statement(app_db, client)
 
     def disk_full(*args, **kwargs):
         raise OSError("disk full")
 
-    # mark-sent inserts its Communication entry, then copies the PDF.
-    monkeypatch.setattr(delivery.shutil, 'copy2', disk_full)
+    # mark-sent inserts its Communication entry, then stores the PDF.
+    monkeypatch.setattr(Path, 'write_bytes', disk_full)
     monkeypatch.setitem(flask_app.config, 'PROPAGATE_EXCEPTIONS', False)
     resp = client.post(f'/statements/mark-sent/{portion_id}?skip_email=1',
                        json={})

@@ -257,11 +257,13 @@ def test_a_key_from_before_the_hybrid_is_replaced_but_kept(app_db):
     assert ac.decrypt_envelope(env, app_db.airlock_private_keys(), AAD) == PAYLOAD
 
 
-def test_expired_invitation_does_not_pin_a_retired_key(app_db):
+def test_expired_invitation_does_not_pin_a_retired_key_for_long(app_db):
+    """Its forms may still be on the server, uncollected, for 30 days."""
     t0 = 1_800_000_000
     inv = app_db.create_intake_invitation("Lapsed", ttl_days=1, now=t0)
     app_db.airlock_rotate_keypair()
-    assert app_db.airlock_prune_retired_keys(now=t0 + 2 * 86400) == [inv["key_id"]]
+    assert app_db.airlock_prune_retired_keys(now=t0 + 30 * 86400) == []
+    assert app_db.airlock_prune_retired_keys(now=t0 + 33 * 86400) == [inv["key_id"]]
 
 
 def test_a_submission_waiting_for_review_keeps_its_retired_key(app_db):

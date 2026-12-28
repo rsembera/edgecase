@@ -22,6 +22,8 @@ MAX_TTL_DAYS = 90
 MAX_NAME_LEN = 200
 MAX_EMAIL_LEN = 254
 
+KEEP_KEY_SECONDS = 31 * 86400        # after a link expires
+
 OPEN_STATUSES = ("issued", "partial")
 CLOSED_STATUSES = ("complete", "imported", "revoked", "expired")
 
@@ -79,11 +81,12 @@ class AirLockMixin:
         return {kid: meta["private_pem"] for kid, meta in self._airlock_keys().items()}
 
     def airlock_prune_retired_keys(self, now=None) -> list:
-        """Drop retired keys that nothing can still need: no open, unexpired
-        invitation uses them, and no submitted invitation is waiting for
-        review under them ('complete': its forms can only be opened with the
-        key they were encrypted to, and review has no deadline).
-        Returns the key ids removed."""
+        """Drop retired keys that nothing can still need. Kept: the key of an
+        open invitation, until the server can hold no forms from it (it keeps
+        them 30 days, and they may not have been collected before the link
+        expired); and of a submitted one waiting for review ('complete'),
+        which has no deadline. Called after every successful check of the
+        server. Returns the key ids removed."""
         now = int(time.time()) if now is None else now
         keys = self._airlock_keys()
         conn = self.connect()
@@ -92,7 +95,7 @@ class AirLockMixin:
             "SELECT DISTINCT key_id FROM intake_invitations "
             f"WHERE (status IN ({','.join('?' * len(OPEN_STATUSES))}) "
             "AND expires_at > ?) OR status = 'complete'",
-            (*OPEN_STATUSES, now))
+            (*OPEN_STATUSES, now - KEEP_KEY_SECONDS))
         in_use = {row[0] for row in cur.fetchall()}
         removed = [kid for kid, meta in keys.items()
                    if meta.get("retired_at") is not None and kid not in in_use]

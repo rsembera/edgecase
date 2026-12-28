@@ -237,12 +237,11 @@ def mark_sent(portion_id):
     attachment_dir.mkdir(parents=True, exist_ok=True)
     
     final_pdf_path = attachment_dir / f"{uuid.uuid4()}.enc"
-    shutil.copy2(temp_pdf_path, final_pdf_path)
-    
-    # Encrypt the attachment if database is encrypted
+    pdf_bytes = temp_pdf_path.read_bytes()
     if db.password:
-        from core.encryption import encrypt_file
-        encrypt_file(str(final_pdf_path), db.password)
+        from core.encryption import encrypt_bytes
+        pdf_bytes = encrypt_bytes(pdf_bytes, db.password)
+    final_pdf_path.write_bytes(pdf_bytes)
     
     # Store the path relative to DATA_ROOT, as web.utils does, so the row
     # survives the install moving (a restore onto another machine, a folder

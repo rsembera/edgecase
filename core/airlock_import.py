@@ -99,6 +99,14 @@ _PHONE_EXT = re.compile(r"\s*(?:x|ext\.?)\s*\d{1,6}$", re.I)
 # cannot encode it, so it would crash the page or the database write).
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e"
                       "\u2066-\u2069\ufeff\ufffe\uffff\ud800-\udfff]")
+# Letters and symbols by category, but nothing to see: Hangul fillers and the
+# Braille blank. Other invisible characters are category Cf ("format").
+_BLANK = "\u115f\u1160\u3164\uffa0\u2800"
+
+
+def _visible(text):
+    return "".join(c for c in text
+                   if c not in _BLANK and unicodedata.category(c) != "Cf")
 
 
 def _phone_main_digits(text):
@@ -126,7 +134,7 @@ def _clean(value, max_len, kind, label, problems):
         return ""
     text = unicodedata.normalize("NFC", value).replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\t", " ")
-    text = _CONTROL.sub("", text)
+    text = _visible(_CONTROL.sub("", text))
     if kind != "multiline":
         text = " ".join(text.split())
     else:
@@ -389,7 +397,7 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
     Raises AirLockImportError (nothing written) if the invitation is not
     ready, and re-raises anything else after rolling back.
     """
-    from core.encryption import encrypt_file
+    from core.encryption import encrypt_bytes
     from pdf.airlock_records import render_consent_pdf, render_intake_pdf
 
     inv = db.get_intake_invitation(invitation_id)
@@ -500,9 +508,11 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
         for display, description, pdf_bytes in docs:
             path = target / f"{uuid.uuid4()}.enc"
             written.append(path)      # before the write, which can stop halfway
-            path.write_bytes(pdf_bytes)
-            if db.password:
-                encrypt_file(str(path), db.password)
+            # Encrypted before it reaches the disk, never after.
+            path.write_bytes(encrypt_bytes(pdf_bytes, db.password) if db.password
+                             else pdf_bytes)
+            with open(path, "rb+") as f:
+                os.fsync(f.fileno())    # the server's copy is deleted next
             try:
                 stored = str(path.relative_to(config.DATA_ROOT))
             except ValueError:

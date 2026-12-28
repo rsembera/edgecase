@@ -83,6 +83,19 @@ def forget_keys() -> None:
     _v2._key_cache.clear()
 
 
+def encrypt_bytes(data: bytes, password: str) -> bytes:
+    """Encrypt data the way encrypt_file encrypts a file.
+
+    On a migrated install this is v2 or later (Argon2id-derived file key,
+    AES-256-GCM); otherwise v1 Fernet, so un-migrated installs are unchanged.
+    """
+    from core import encryption_v2 as _v2
+    if _v2.keyinfo_exists():
+        _db_key_hex, file_key = _v2.get_keys(password)
+        return _v2.encrypt_bytes(file_key, data)
+    return _get_fernet(password).encrypt(data)
+
+
 def encrypt_file(filepath: str, password: str) -> None:
     """Encrypt a file in place.
 
@@ -92,15 +105,7 @@ def encrypt_file(filepath: str, password: str) -> None:
     """
     with open(filepath, 'rb') as f:
         data = f.read()
-
-    # On a migrated (v2) install write v2 (Argon2id-derived file key,
-    # AES-256-GCM); otherwise v1 Fernet, so un-migrated installs are unchanged.
-    from core import encryption_v2 as _v2
-    if _v2.keyinfo_exists():
-        _db_key_hex, file_key = _v2.get_keys(password)
-        encrypted = _v2.encrypt_bytes(file_key, data)
-    else:
-        encrypted = _get_fernet(password).encrypt(data)
+    encrypted = encrypt_bytes(data, password)
 
     tmp_path = f'{filepath}.tmp'
     try:

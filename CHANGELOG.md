@@ -1,5 +1,30 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 6: AirLock (security half)
+
+Reviewed separately by Fable (another Claude model, starting cold, running the
+code) and Gemini (reading it). No High findings. The table is in
+`docs/Outside_Review_2026-12.md`; the server's fixes are in its repository.
+
+- **A form opens only with the key its invitation was issued under.** Both
+  reviewers found this. EdgeCase tried every key it held, so someone who could
+  write to the server's database could have moved a new link to an old key
+  without the post-quantum half, unnoticed.
+- **What is imported is what was reviewed.** Import fetches the forms again; if
+  they differ from the ones on the screen, nothing is imported.
+- **Attachments, saved statements and imported forms are encrypted before they
+  are written to disk.** They were written readable and encrypted a moment
+  later, which can leave the readable copy in the disk's free space.
+- Old AirLock keys are deleted once nothing can need them.
+- A client's name could run as script on Manage Links, and one with an
+  apostrophe (D'Arcy) broke its Delete button.
+- The AirLock admin key no longer follows a redirect to another address; an
+  impossible date from the server no longer crashes the review; a name made of
+  invisible characters is not a name; a form post can't avoid the CSRF check by
+  mentioning JSON in its type.
+
+Tests: `tests/test_airlock_security_review.py`.
+
 ### 2026-12-28 — Outside review, part 5: AirLock (functional half, by ChatGPT)
 
 Thirteen findings, all reproduced here and all fixed. ChatGPT declined the

@@ -18,9 +18,12 @@ step 1, and step 7 on real phones and browsers once the server is updated.
   SHA-256 is held by a test.
 - The page loads that file before asking for the PIN, so a browser that
   cannot run it says so before anything is typed.
-- Retired keys are never deleted today (`airlock_prune_retired_keys` is not
-  called anywhere). That is safe, and stays so: as written it would drop the
-  key of an expired link whose forms are still waiting on the server.
+- Retired keys are deleted once nothing can need them: 31 days after their last
+  link expired, and not while a submission waits for review. (Changed after
+  the outside review, 2026-12-28; they used to be kept for good.)
+- A form opens only with the key its invitation was issued under. EdgeCase used
+  to try any key it held, so a changed row on the server could have moved a new
+  link to an old P-256-only key without anyone seeing it.
 
 ## Why
 

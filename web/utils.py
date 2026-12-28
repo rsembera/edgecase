@@ -15,7 +15,7 @@ import tempfile
 import uuid
 import sqlcipher3
 from markupsafe import escape
-from core.encryption import encrypt_file
+from core.encryption import encrypt_bytes
 from core.config import DATA_ROOT, ATTACHMENTS_DIR
 
 
@@ -467,9 +467,9 @@ def save_uploaded_files(files, descriptions, entry_id, db, client_id=None):
             path = upload_dir / f"{uuid.uuid4()}.enc"
             db.on_failure(lambda path=path: discard(path))
             try:
-                file.save(str(path))
-                if db.password:
-                    encrypt_file(str(path), db.password)
+                # Encrypted before it reaches the disk, never after.
+                data = file.read()
+                path.write_bytes(encrypt_bytes(data, db.password) if db.password else data)
             except OSError as e:
                 raise AttachmentError(
                     f"The file '{original_filename}' could not be saved ({e}).") from e
