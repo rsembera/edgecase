@@ -1002,8 +1002,12 @@ function toggleWriteOffNote() {
             hint.textContent = 'This will create a "Bad Debt" expense entry in the Ledger.';
             hint.style.color = '#B45309';
             break;
-        case 'waived':
         case 'billing_error':
+            hint.textContent = 'The entries can be corrected and billed again. ' +
+                'Anything already paid goes back to the client\'s credit.';
+            hint.style.color = '#718096';
+            break;
+        case 'waived':
             hint.textContent = 'The debt will be resolved. No ledger entry will be created.';
             hint.style.color = '#718096';
             break;

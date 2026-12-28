@@ -222,6 +222,63 @@ class AllocationMixin:
               now, 1 if is_credit else 0))
         return cursor.lastrowid
 
+    def allocation_tax(self, cursor, portion_id: int, amount,
+                       statement_tax, statement_total) -> Decimal:
+        """The tax in a payment about to be recorded against a portion.
+
+        Counted from what the statement has been paid so far, so that once it
+        is paid in full the payments' tax adds up to its tax exactly. Each
+        payment rounded on its own could leave it a cent out: $113 with $13
+        tax, paid in three, came to $12.99.
+        """
+        from core.billing import prorata_tax
+        alone = prorata_tax(amount, statement_tax, statement_total)
+        cursor.execute("""
+            SELECT pa.amount, pa.tax_amount FROM payment_allocations pa
+            JOIN statement_portions sp ON pa.portion_id = sp.id
+            WHERE sp.statement_entry_id =
+                (SELECT statement_entry_id FROM statement_portions WHERE id = ?)
+        """, (portion_id,))
+        paid = taxed = Decimal('0.00')
+        for before, tax in cursor.fetchall():
+            paid += dec(before)
+            taxed += dec(tax)
+        exact = quantize_cents(
+            prorata_tax(paid + dec(amount), statement_tax, statement_total) - taxed)
+        # This is for odd cents. A bigger gap is an old payment whose tax was
+        # recorded some other way, and not this payment's to make up.
+        return exact if abs(to_cents(exact) - to_cents(alone)) <= 5 else alone
+
+    def return_to_credit(self, cursor, portion_id: int) -> Decimal:
+        """Take everything paid on a portion off it and hold it as credit.
+
+        For a statement cancelled as a billing error. Credit that had been
+        spent on it is unspent again. A payment made on it stays in the ledger
+        as it arrived, but the tax worked out from the cancelled statement
+        comes off; the next statement works out its own. Runs on the caller's
+        cursor. Returns the amount moved.
+        """
+        from core.money import money_float
+        cursor.execute("""
+            SELECT id, entry_id, amount, tax_amount, is_credit
+            FROM payment_allocations WHERE portion_id = ?
+        """, (portion_id,))
+        moved = Decimal('0.00')
+        for row_id, entry_id, amount, tax, was_credit in cursor.fetchall():
+            moved += dec(amount)
+            cursor.execute("""
+                UPDATE payment_allocations
+                SET portion_id = NULL, tax_amount = NULL, is_credit = 0
+                WHERE id = ?
+            """, (row_id,))
+            # Tax on spent credit lives on the allocation row alone.
+            if not was_credit and to_cents(dec(tax)) != 0:
+                cursor.execute("SELECT tax_amount FROM entries WHERE id = ?", (entry_id,))
+                held = dec(cursor.fetchone()[0])
+                cursor.execute("UPDATE entries SET tax_amount = ? WHERE id = ?",
+                               (money_float(quantize_cents(held - dec(tax))), entry_id))
+        return quantize_cents(moved)
+
     def consume_credit(self, cursor, client_id: int,
                        guardian_number: Optional[int], portion_id: int,
                        max_amount, now: int,
@@ -246,7 +303,6 @@ class AllocationMixin:
         more than the balance available.
         """
         from core.money import money_float
-        from core.billing import prorata_tax
 
         remaining = quantize_cents(max_amount)
         if to_cents(remaining) <= 0:
@@ -281,7 +337,8 @@ class AllocationMixin:
 
             self.insert_allocation(
                 cursor, entry_id, portion_id, client_id, guardian_number,
-                take, prorata_tax(take, statement_tax, statement_total),
+                take, self.allocation_tax(cursor, portion_id, take, statement_tax,
+                                          statement_total),
                 now, is_credit=True)
 
             consumed = quantize_cents(consumed + take)

@@ -2002,3 +2002,22 @@ and it is served by the practitioner's own server like the rest of the page.
 
 **Order.** The server is updated first. It accepts both kinds of key, so
 links already sent keep working. EdgeCase makes its hybrid key by itself.
+
+---
+
+## 2026-12-28 — What was paid on a cancelled statement becomes credit
+
+A billing-error write-off cancels a statement so its sessions can be corrected
+and billed again. Money already on it, whether paid directly or applied from
+credit, moves to the client's credit (`return_to_credit`), and the next
+statement picks it up as it does any credit. Refusing the write-off until the
+payment was reversed was rejected: it would mean deleting a true record of a
+deposit and typing it in again.
+
+The payment's ledger entry keeps its date and amount. The tax worked out from
+the cancelled statement comes off it, because that statement never stood; the
+next one works out its own.
+
+**Tax in a payment** is counted from what the statement has been paid so far
+(`allocation_tax`), so the last payment takes up the odd cent. A difference of
+more than five cents is taken for an old record and left alone.

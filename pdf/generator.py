@@ -15,7 +15,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
 from core.encryption import decrypt_file_to_bytes
 from core.config import get_assets_path
-from core.billing import guardian1_percent
+from core.billing import guardian1_percent, line_tax
 from core.money import dec, quantize_cents, to_cents, get_currency_symbol, format_currency
 from core.db.providers import provider_line
 from io import BytesIO
@@ -506,9 +506,9 @@ class StatementPDFGenerator:
                     fee, base = fee - g1_fee, base - g1_base
 
             # Calculate tax amount
-            tax_amount = max(dec(0), quantize_cents(fee - base))
+            tax_amount = line_tax(fee, base)
             
-            if tax_rate > 0 or tax_amount > 0:
+            if tax_rate > 0 or tax_amount != 0:
                 has_tax = True
             
             # Format date
@@ -538,7 +538,7 @@ class StatementPDFGenerator:
                     item['service'],
                     item['duration'],
                     self._format_currency(item['base'], currency_code),
-                    self._format_currency(item['tax'], currency_code) if item['tax'] > 0 else '—'
+                    self._format_currency(item['tax'], currency_code) if item['tax'] != 0 else '—'
                 ])
             
             grand_total = subtotal + total_tax
@@ -1177,7 +1177,7 @@ def generate_client_report_pdf(db, client_id, start_date=None, end_date=None,
         # Decimal money arithmetic (CODE_REVIEW.md M1)
         fee = quantize_cents(fee)
         base_fee = quantize_cents(base_fee)
-        tax_amount = fee - base_fee if fee > base_fee else dec(0)
+        tax_amount = line_tax(fee, base_fee)
 
         total_base += base_fee
         total_tax += tax_amount

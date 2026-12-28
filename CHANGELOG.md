@@ -1,5 +1,29 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 4: billing (first pass, by Gemini)
+
+Read, not run, by Gemini: ten claims. Each was tried here before anything
+changed. Six are defects and are fixed, two cannot happen through the forms,
+one was wrong, and one (Bad Debt) is Richard's to decide. The table is in
+`docs/Outside_Review_2026-12.md`.
+
+- **Writing a statement off as a billing error no longer loses what was paid
+  on it.** A part payment, or credit already applied, stayed on the cancelled
+  statement, and the corrected one charged the full amount again. It goes
+  back to the client's credit now, and the next statement uses it. **If you
+  have ever used "Billing Error" on a statement that had money on it, check
+  that client's balance.**
+- **A credit item with tax on it reduces the tax.** The statement recorded
+  too much tax, and its PDF totalled more than the client owed: $63.00 for
+  $56.50. Items without tax were always right.
+- **Tax collected adds up to the statement's tax exactly**, however many
+  payments or guardians it takes. It could be a cent out.
+- A statement can be sent only once; a second click or an old page filed a
+  second permanent "Statement Sent" entry.
+- Find Unbilled adds up in cents, with the same fee rule as the statement.
+
+Tests: `tests/test_outside_review_billing.py`.
+
 ### 2026-12-28 — Session form: a wrong "Source: Client Type" label
 
 - The fee section said its fee came from the client type until a format was

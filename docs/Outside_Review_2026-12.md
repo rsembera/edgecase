@@ -17,6 +17,10 @@ are there on purpose, so the client can be reached at need. Also unchanged:
 the address and service on attendance reports. A Communication's files
 always travel with it in an export.
 
+**Part 4, billing, first pass:** by Gemini, which read the code but could not
+run it. Claims and outcomes are at the end of this file. A review that runs
+the code is still to come.
+
 ---
 
 # EdgeCase Equalizer · Backup and restore review
@@ -619,3 +623,25 @@ python -m pytest -q -p no:cacheprovider -rs \
   tests/test_retention_disposal_sweep.py \
   tests/test_review_records_integrity.py::test_redaction_removes_history_and_attachments
 ```
+
+---
+
+# EdgeCase Equalizer · Billing, first pass
+
+28 December 2026, by Gemini, from commit `e6f8107`. It read about half of the
+billing code (not the ledger, the reports or the PDF generator) and could not
+run it. Its tests were run here on `db83e8d`. Summarized rather than kept as
+delivered.
+
+| # | Claim | Outcome |
+|---|---|---|
+| 1 | A credit item's tax is ignored, so a statement records too much tax | **Real, fixed.** Worse than claimed: the PDF's total was too high as well |
+| 2 | Find Unbilled adds up in floating point | **Real, fixed.** The page rounded it, so it never showed |
+| 3 | An absence or item with a base price and a $0 total is billed at the base price | **Cannot happen through the forms:** a total of 0 sets the base to 0. The fallback is for old entries |
+| 4 | Reversing a payment on an unsent statement marks it sent | **Wrong.** An unsent statement takes no payment |
+| 5 | Marking a statement sent twice files a second Communication and PDF | **Real, fixed** |
+| 6 | Two guardians' payments can add up to a cent more tax than the statement's | **Real, fixed.** Still true: when only one guardian's share holds the taxed item, tax is spread over both by amount, so it can fall in the wrong period if they pay in different ones. The total is right |
+| 7 | Several part payments can miss the statement's tax by a cent | **Real, fixed** |
+| 8 | A session with a total and no base price is recorded as all tax | **Cannot happen through the forms:** the base is filled in from the total |
+| 9 | Writing off as a billing error strands a part payment or applied credit, and the client is charged twice | **Real, fixed.** The most serious |
+| 10 | Writing off as uncollectible books a Bad Debt expense for income that was never booked | **Real.** Waiting on Richard, since it changes reported figures |

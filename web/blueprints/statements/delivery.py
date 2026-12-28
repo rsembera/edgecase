@@ -152,6 +152,11 @@ def mark_sent(portion_id):
     portion, profile = _load_portion_and_profile(cursor, portion_id)
     if not portion:
         return jsonify({'success': False, 'error': 'Statement portion not found'}), 404
+    if portion['status'] != 'ready':
+        # A second click, or a page left open. Going on would file a second
+        # "Statement Sent" entry and PDF, both permanent.
+        return jsonify({'success': False, 'error': 'This statement has already been '
+                        'dealt with. Reload the page to see where it stands.'}), 409
 
     recipient_email, email_subject, email_body, billing_period = \
         _compose_statement_email(db, portion, profile)

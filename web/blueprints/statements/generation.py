@@ -6,7 +6,7 @@ from flask import request, jsonify
 from datetime import datetime
 import calendar
 import time
-from core.money import money_float, to_cents
+from core.money import dec, money_float, to_cents
 from core.billing import (compute_statement_totals, entry_fee, item_shares_problem,
                           split_guardian_amounts)
 from web.blueprints.statements.common import statements_bp, get_db
@@ -131,25 +131,16 @@ def find_unbilled():
                 'name': ' '.join(name_parts),
                 'inactive': bool(entry['is_inactive']),
                 'entries': [],
-                'unbilled_total': 0
+                'unbilled_total': dec(0)
             }
         
-        # Get the fee (entries should have fee set, but handle old data)
-        # Items use base_price, absences use base_fee, sessions use base_fee
-        fee = entry['fee']
-        if not fee:
-            if entry['class'] == 'item':
-                fee = entry.get('base_price') or 0
-            elif entry['class'] == 'absence':
-                fee = entry.get('base_fee') or 0
-            else:
-                fee = 0
+        fee = entry_fee(entry)          # exactly what the statement will bill
         
         clients[client_id]['entries'].append({
             'id': entry['id'],
             'class': entry['class'],
             'description': entry['description'],
-            'fee': fee
+            'fee': money_float(fee)
         })
         clients[client_id]['unbilled_total'] += fee
     
@@ -184,6 +175,9 @@ def find_unbilled():
             'count': n_before,
             'earliest': datetime.fromtimestamp(earliest_ts).strftime('%Y-%m-%d'),
         }
+
+    for found in clients.values():
+        found['unbilled_total'] = money_float(found['unbilled_total'])
 
     return jsonify({
         'success': True,

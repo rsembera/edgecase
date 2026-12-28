@@ -7,7 +7,7 @@ from datetime import datetime
 import calendar
 import time
 from core.money import dec, format_currency, quantize_cents, money_float, to_cents
-from core.billing import apply_payment, prorata_tax, propose_allocation
+from core.billing import apply_payment, propose_allocation
 from web.blueprints.statements.common import statements_bp, get_db
 
 
@@ -281,10 +281,11 @@ def record_payment():
     # Tax is pro-rated PER allocation: the statements settled by one
     # payment can carry different tax rates. The entry's tax_amount is the
     # sum of those, not one call against the payment total.
-    tax_total = dec(0)
-    for portion, amount in cleaned:
-        tax_total += prorata_tax(amount, portion['statement_tax_total'],
-                                 portion['statement_total'])
+    taxes = {portion['id']: db.allocation_tax(cursor, portion['id'], amount,
+                                              portion['statement_tax_total'],
+                                              portion['statement_total'])
+             for portion, amount in cleaned}
+    tax_total = sum(taxes.values(), dec(0))
 
     # entries.statement_id stays populated for the first (or only)
     # statement settled, so everything that reads it keeps working;
@@ -318,10 +319,7 @@ def record_payment():
 
             db.insert_allocation(
                 cursor, entry_id, portion['id'], scope['client_id'],
-                scope['guardian_number'], amount,
-                prorata_tax(amount, portion['statement_tax_total'],
-                            portion['statement_total']),
-                now)
+                scope['guardian_number'], amount, taxes[portion['id']], now)
 
             results.append({
                 'portion_id': portion['id'],
@@ -558,6 +556,27 @@ def write_off_statement():
         name_parts.append(portion['middle_name'])
     name_parts.append(portion['last_name'])
     client_name = ' '.join(name_parts)
+
+    amount_owing = quantize_cents(
+        dec(portion['amount_due']) - dec(portion['amount_paid']))
+
+    # A billing error cancels the statement and its sessions are billed again,
+    # so whatever has been paid on it goes back to the client's credit. It
+    # used to stay on the cancelled statement, and the client was charged the
+    # full amount a second time.
+    returned = dec(0)
+    if reason == 'billing_error' and to_cents(portion['amount_paid']) > 0:
+        returned = db.return_to_credit(cursor, portion_id)
+        if to_cents(returned) != to_cents(portion['amount_paid']):
+            conn.rollback()
+            return jsonify({
+                'success': False,
+                'error': "Part of what was paid on this statement can't be traced "
+                         "to a payment, so it can't be moved to the client's "
+                         "credit. Nothing was changed."}), 409
+        cursor.execute("UPDATE statement_portions SET amount_paid = 0 WHERE id = ?",
+                       (portion_id,))
+        amount_owing = quantize_cents(dec(portion['amount_due']))
     
     # Update statement_portions with write-off info
     cursor.execute("""
@@ -603,14 +622,15 @@ def write_off_statement():
     comm_description = f"Statement Written Off - {reason_label}"
     
     # Build content for Communication entry
-    amount_owing = quantize_cents(
-        dec(portion['amount_due']) - dec(portion['amount_paid']))
     content_parts = [
         f"**Statement:** {portion['statement_description']}",
         "**Amount Written Off:** " + format_currency(
             amount_owing, db.get_setting('currency', 'CAD'), thousands=False),
         f"**Reason:** {reason_label}"
     ]
+    if to_cents(returned) > 0:
+        content_parts.append("**Returned to Credit:** " + format_currency(
+            returned, db.get_setting('currency', 'CAD'), thousands=False))
     if note:
         content_parts.append(f"**Note:** {note}")
     
@@ -673,4 +693,4 @@ def write_off_statement():
     
     conn.commit()
     
-    return jsonify({'success': True})
+    return jsonify({'success': True, 'returned_to_credit': money_float(returned)})

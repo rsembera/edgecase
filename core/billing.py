@@ -29,8 +29,17 @@ def entry_fee(entry: Dict[str, Any]) -> Decimal:
     return Decimal('0.00')
 
 
+def line_tax(fee, base) -> Decimal:
+    """The tax in one line. It has the sign of the line: a credit with tax
+    on it gives tax back. A base on the wrong side of the fee means no tax,
+    not tax of the opposite sign."""
+    fee = quantize_cents(dec(fee))
+    tax = quantize_cents(fee - quantize_cents(dec(base)))
+    return min(Decimal('0.00'), tax) if fee < 0 else max(Decimal('0.00'), tax)
+
+
 def entry_tax(entry: Dict[str, Any]) -> Decimal:
-    """Tax portion of an entry's fee (fee - base), never negative."""
+    """Tax portion of an entry's fee; negative on a credit."""
     fee = entry_fee(entry)
     cls = entry.get('class')
     if cls == 'session':
@@ -41,8 +50,7 @@ def entry_tax(entry: Dict[str, Any]) -> Decimal:
         base = dec(entry.get('base_price'))
     else:
         return Decimal('0.00')
-    tax = quantize_cents(fee - quantize_cents(base))
-    return max(Decimal('0.00'), tax)
+    return line_tax(fee, base)
 
 
 def compute_statement_totals(entries: List[Dict[str, Any]]) -> Tuple[Decimal, Decimal]:
@@ -163,13 +171,17 @@ def prorata_tax(payment_amount, statement_tax, statement_total) -> Decimal:
     Used for both payments (tax collected) and refunds (tax reversed —
     CODE_REVIEW.md L11). Returns 0 when the statement has no tax.
 
+    Rounds on its own, so several payments can miss the statement's tax by a
+    cent. AllocationMixin.allocation_tax corrects for that; use it when
+    recording.
+
     MUST be computed per allocation, not once on a payment total: two
     statements settled by one payment can carry different tax rates, and
     a single call against a combined total would be silently wrong.
     """
     total = dec(statement_total)
     tax = dec(statement_tax)
-    if to_cents(total) <= 0 or to_cents(tax) <= 0:
+    if to_cents(total) <= 0 or to_cents(tax) == 0:
         return Decimal('0.00')
     return quantize_cents(dec(payment_amount) * tax / total)
 
