@@ -312,6 +312,15 @@
         </div>
         {% endif %}
 
+        {% if restore_failed %}
+        <div class="data-loss-notice">
+            <strong>The restore didn't finish, and nothing was changed.</strong>
+            EdgeCase will try again the next time it starts. To stop it,
+            {% if first_run %}<a href="{{ url_for('auth.restore_page') }}">choose a different backup</a>.{% else %}log in and cancel it on the Backups page.{% endif %}
+            <br>What went wrong: {{ restore_failed }}
+        </div>
+        {% endif %}
+
         {% if lockout_seconds %}
         <div class="error" id="lockout-error" style="text-align: center;">
             Too many failed attempts.<br>Try again in <span id="countdown">{{ lockout_seconds }}</span>

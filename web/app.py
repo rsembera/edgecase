@@ -3,7 +3,7 @@ EdgeCase Flask Application
 Main web interface for EdgeCase Equalizer
 """
 
-from flask import Flask, render_template, request, redirect, url_for, jsonify, session
+from flask import Flask, g, render_template, request, redirect, url_for, jsonify, session
 from pathlib import Path
 import time
 import os
@@ -46,15 +46,17 @@ def _get_secret_key() -> bytes:
 from utils import backup as backup_utils
 
 _restore_result = None
-_pending_restore = backup_utils.check_restore_pending()
-if _pending_restore:
-    try:
-        _restore_result = backup_utils.complete_restore()
-        print(f"✔ Restore completed from {_restore_result.get('original_date', 'unknown')[:10]}")
-    except Exception as e:
-        print(f"✗ Restore failed: {e}")
-        backup_utils.cancel_restore()
-        _restore_result = {'error': str(e)}
+try:
+    _restore_result = backup_utils.complete_restore()
+    if _restore_result:
+        print(f"✔ Restore completed from {_restore_result['original_date'][:10]}")
+except backup_utils.RestoreStuckError as e:
+    print(f"✗ {e}")
+    _restore_result = {'error': str(e), 'stuck': True}
+except Exception as e:
+    # Undone: the practice is as it was, and the restore is still prepared
+    print(f"✗ Restore failed: {e}")
+    _restore_result = {'error': str(e)}
 
 # ============================================================================
 # FLASK APP SETUP
@@ -102,6 +104,13 @@ def inject_currency_symbol():
     except Exception:
         code = 'CAD'
     return {'currency_symbol': get_currency_symbol(code)}
+
+
+@app.context_processor
+def inject_restore_pending():
+    """Say on every page that a restore is waiting: nothing can be saved
+    until EdgeCase restarts or the restore is cancelled."""
+    return {'restore_pending': bool(backup_utils.check_restore_pending())}
 
 
 @app.context_processor
@@ -207,6 +216,15 @@ def validate_host_header():
     if not _host_is_allowed(request.host):
         return ('Invalid Host header. EdgeCase only accepts requests '
                 'addressed to localhost (or configured LAN hosts).'), 403
+
+
+@app.before_request
+def stop_if_restore_is_stuck():
+    """A restore that failed and could not be undone leaves files out of
+    place. Opening, or worse creating, a practice over them would do harm."""
+    failed = app.config.get('RESTORE_FAILED')
+    if failed and failed.get('stuck') and request.endpoint != 'static':
+        return render_template('restore_stuck.html', error=failed['error']), 503
 
 
 # CSRF Protection - protects form submissions
@@ -335,6 +353,8 @@ def rollback_unfinished_transaction(exception=None):
 # Store restore result for display (if any)
 if _restore_result and 'error' not in _restore_result:
     app.config['RESTORE_COMPLETED'] = _restore_result
+elif _restore_result:
+    app.config['RESTORE_FAILED'] = _restore_result
 
 def init_all_blueprints(db):
     """Initialize all blueprints with database instance after login."""
@@ -540,6 +560,46 @@ def require_login():
         if restore_info:
             session['restore_shown'] = True
             session['restore_message'] = f"Restored from backup: {restore_info['original_date'][:10]}"
+
+
+# Requests that change something but must work while a restore waits: getting
+# in and out, and choosing, changing or cancelling the restore itself.
+_ALLOWED_DURING_RESTORE = {
+    'auth.login', 'auth.logout', 'auth.recover', 'auth.recover_reset',
+    'auth.restore_search', 'auth.restore_scan', 'auth.restore_browse',
+    'auth.restore_prepare', 'backups.prepare_restore', 'backups.cancel_restore',
+    'session_status', 'keepalive', 'heartbeat', 'static',
+}
+
+
+@app.before_request
+def refuse_changes_during_restore():
+    """See web/restore_gate.py. Runs after require_login."""
+    from web import restore_gate
+    from web.blueprints.auth import is_first_run
+    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return
+    if request.endpoint in _ALLOWED_DURING_RESTORE and not (
+            request.endpoint == 'auth.login' and is_first_run()):
+        return
+    if restore_gate.begin_change():
+        g.change_running = True
+        return
+    if request.path.startswith('/api/') or request.is_json or (
+            request.headers.get('X-Requested-With') == 'XMLHttpRequest'):
+        return jsonify({'success': False, 'error': restore_gate.MESSAGE}), 409
+    # Pages are never cached (add_security_headers), so Back would open an
+    # empty form. Anything long enough to miss is handed back here.
+    typed = [value for name, value in request.form.items()
+             if len(value) > 30 and name != 'csrf_token' and 'password' not in name]
+    return render_template('restore_waiting.html', typed=typed), 409
+
+
+@app.teardown_request
+def change_finished(exception=None):
+    if g.pop('change_running', False):
+        from web import restore_gate
+        restore_gate.end_change()
 
 
 # ============================================================================

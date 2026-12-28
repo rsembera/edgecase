@@ -46,7 +46,8 @@ def _entry(folder, kind, days_ago, chain=None, filename=None):
     prefix = {'full': 'full', 'incremental': 'incr', 'pre_restore': 'pre_restore'}[kind]
     name = filename or f"{prefix}_{when:%Y-%m-%d_%H%M%S}.zip"
     if filename is None:
-        (folder / name).write_bytes(b'zip')
+        with zipfile.ZipFile(folder / name, 'w') as zf:
+            zf.writestr('data/edgecase.db', 'db')
     entry = {'filename': name, 'type': kind, 'created_at': when.isoformat(),
              'backup_dir': str(folder), 'backup_size': 3, 'original_size': 3,
              'file_count': 1, 'deleted_count': 0}

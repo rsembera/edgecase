@@ -317,9 +317,13 @@ def _restore_login_context():
 
     restored = current_app.config.get('RESTORE_COMPLETED')
     unverified = backup.restore_unverified()
+    failed = current_app.config.get('RESTORE_FAILED')
+    context = {}
+    if failed and backup.check_restore_pending():
+        context['restore_failed'] = failed['error']
 
     if not restored and not unverified:
-        return {}
+        return context
 
     note = ''
     date = ''
@@ -331,6 +335,7 @@ def _restore_login_context():
                 'the backup was made — not necessarily your current one.')
 
     return {
+        **context,
         'restored_banner': True,
         'restored_date': date,
         'restored_note': note,

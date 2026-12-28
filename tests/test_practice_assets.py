@@ -52,6 +52,8 @@ def test_restore_puts_the_uploaded_logo_back(install):
     staging = install / '.restore_staging'
     (staging / 'assets').mkdir(parents=True)
     (staging / 'assets' / UUID_NAME).write_bytes(b'restored-logo')
+    (staging / 'data').mkdir()
+    (staging / 'data' / 'edgecase.db').write_bytes(b'db')
     (staging / '.restore_marker').write_text(json.dumps({
         'restore_point_id': 'x', 'point_info': {'created_at': '2026-11-11T00:00:00'}}))
     (install / 'assets' / UUID_NAME).unlink()

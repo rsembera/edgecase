@@ -83,6 +83,11 @@ def save_backup_settings():
         if location_value:  # Non-empty string = custom location
             # Validate location exists or can be created
             location = Path(location_value)
+            from utils import backup
+            if backup.belongs_to_another_app(location):
+                return jsonify({'success': False, 'error': (
+                    "That folder holds another application's backups. "
+                    "Choose a different folder.")}), 400
             try:
                 location.mkdir(parents=True, exist_ok=True)
                 db.set_setting('backup_location', str(location))
@@ -112,45 +117,28 @@ def backup_now():
         # Passing db lets it checkpoint the WAL itself and run
         # PRAGMA integrity_check on the zipped database copy.
         result = backup.create_backup(location, db=db)
-        backup.clear_backup_error()
-        
-        if result is None:
-            return jsonify({
-                'success': True,
-                'message': 'No changes since last backup',
-                'backup': None
-            })
-        
-        # What follows the backup cannot fail it, and is reported when it
-        # goes wrong (docs/Backup_Rules.md, rule 7).
-        warnings = []
-
-        # Run retention cleanup
-        prune_failure = backup.prune_after_backup(
-            db.get_setting('backup_retention', 'forever'), location)
-        if prune_failure:
-            warnings.append(f"Old backups could not be removed ({prune_failure}).")
-        
-        # Run post-backup command if configured. A failure is tried again
-        # at the end of the session.
-        post_cmd = db.get_setting('post_backup_command', '')
-        if post_cmd:
-            failure = backup.run_post_backup_command(post_cmd)
-            if failure:
-                print(f"Post-backup command FAILED ({failure})")
-                backup.record_post_backup_failure(failure)
-                warnings.append(f"The post-backup command failed ({failure}). "
-                                f"It will be tried again when you log out.")
-        warning = ' '.join(warnings) or None
-        
-        return jsonify({
-            'success': True,
-            'message': 'Backup created',
-            'backup': result,
-            'warning': warning
-        })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+    # What follows the backup cannot fail it, and is reported when it
+    # goes wrong (docs/Backup_Rules.md, rule 7). With nothing new to back
+    # up, it still runs a post-backup command that failed last time.
+    follow_up = backup.follow_up_backup(
+        result, db.get_setting('backup_retention', 'forever'),
+        db.get_setting('post_backup_command', ''), location)
+    warnings = []
+    if follow_up['prune']:
+        warnings.append(f"Old backups could not be removed ({follow_up['prune']}).")
+    if follow_up['command']:
+        warnings.append(f"The post-backup command failed ({follow_up['command']}). "
+                        f"It will be tried again when you log out.")
+
+    return jsonify({
+        'success': True,
+        'message': 'Backup created' if result else 'No changes since last backup',
+        'backup': result,
+        'warning': ' '.join(warnings) or None
+    })
 
 
 @backups_bp.route('/api/backup/list')
@@ -187,7 +175,9 @@ def prepare_restore():
         return jsonify({'success': False, 'error': 'No restore point specified'}), 400
     
     try:
-        staging_path = backup.prepare_restore(restore_point, db=db)
+        from web import restore_gate
+        with restore_gate.no_changes():
+            staging_path = backup.prepare_restore(restore_point, db=db)
         return jsonify({
             'success': True,
             'message': 'Restore prepared. Close EdgeCase and reopen it to finish.',

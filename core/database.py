@@ -10,6 +10,7 @@ import json
 import os
 import time
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from core import encryption_v2
@@ -172,6 +173,20 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
         conn = self.connect()
         conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
     
+    @contextmanager
+    def writes_held(self):
+        """Keep every other connection from committing while the database
+        file is copied. Readers carry on; a writer waits its turn."""
+        conn = self.connect()
+        if conn.in_transaction:
+            yield       # this thread already holds the only write there can be
+            return
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            yield
+        finally:
+            conn.rollback()
+
     def verify_password(self, password):
         """Verify if the given password can decrypt the database.
 

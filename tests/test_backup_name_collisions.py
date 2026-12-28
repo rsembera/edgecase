@@ -15,6 +15,7 @@ deterministic and take no real time.
 """
 
 import time
+import re
 import zipfile
 from datetime import datetime as real_datetime
 
@@ -114,12 +115,13 @@ def test_same_second_fulls_and_incrementals_all_survive(backup_env, clock):
 
 
 def test_chain_id_matches_filename_stamp(backup_env, clock):
-    """chain_id comes from the reserved name, so the two never disagree."""
+    """chain_id comes from the reserved name, so the two never disagree,
+    plus a random part: the name is only unique within its own folder."""
     backup_mod, root, db = backup_env
     backup_mod.create_full_backup(db=db)
     full2 = backup_mod.create_full_backup(db=db)
     stamp = full2['filename'][len('full_'):-len('.zip')]
-    assert full2['chain_id'] == stamp.replace('-', '')
+    assert re.fullmatch(stamp.replace('-', '') + '_[0-9a-f]{6}', full2['chain_id'])
 
 
 def test_same_second_pre_restore_backups_both_survive(backup_env, clock):

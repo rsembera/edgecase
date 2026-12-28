@@ -656,6 +656,11 @@ def reset_database():
         return jsonify({'success': False, 'error': 'Incorrect password'}), 401
     
     try:
+        # A restore prepared earlier would bring the practice back at the
+        # next start. It goes first; if it will not go, nothing else does.
+        from utils import backup
+        backup.cancel_restore()
+
         # Close database connection
         db.close()
         
@@ -709,11 +714,10 @@ def reset_database():
                 cleaned_dirs = set()
                 
                 # Delete each backup file at its recorded location
-                for backup in manifest.get('backups', []):
-                    backup_dir = Path(backup.get('backup_dir', BACKUPS_DIR))
-                    backup_file = backup_dir / backup['filename']
-                    if backup_file.exists():
-                        backup_file.unlink()
+                for entry in manifest.get('backups', []):
+                    backup_dir = Path(entry.get('backup_dir', BACKUPS_DIR))
+                    backup_file = backup_dir / entry['filename']
+                    if backup._remove_backup_file(backup_file):
                         cleaned_dirs.add(backup_dir)
                 
                 # Remove empty backup directories (except default)

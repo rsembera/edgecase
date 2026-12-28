@@ -49,37 +49,27 @@ def _run_shutdown_backup(db, label="Shutdown"):
         from utils import backup
         db.checkpoint()
         frequency = db.get_setting('backup_frequency', 'daily')
-        if backup.check_backup_needed(frequency):
+        location = db.get_setting('backup_location', '') or None
+        due = backup.check_backup_needed(frequency)
+        result = None
+        if due:
             print(f"[{label}] Checking backup status...")
-            location = db.get_setting('backup_location', '')
-            result = backup.create_backup(location if location else None, db=db)
-            prune_failure = None
+            result = backup.create_backup(location, db=db)
             if result:
                 print(f"[{label}] Backup completed: {result['filename']}")
-                prune_failure = backup.prune_after_backup(
-                    db.get_setting('backup_retention', 'forever'),
-                    location if location else None)
             else:
                 print(f"[{label}] No changes since last backup")
-            # The post-backup command runs after a new backup, and again
-            # when its last run failed: what it does is still owed.
-            post_failure = None
-            post_cmd = db.get_setting('post_backup_command', '')
-            if post_cmd and (result or backup.post_backup_retry_pending()):
-                if not result:
-                    print(f"[{label}] Retrying the post-backup command that failed last time...")
-                post_failure = backup.run_post_backup_command(post_cmd)
-                if post_failure:
-                    print(f"[{label}] Post-backup command FAILED ({post_failure})")
-                else:
-                    print(f"[{label}] Post-backup command completed")
-            if post_failure:
-                backup.record_post_backup_failure(post_failure)
-            elif prune_failure:
-                backup.record_backup_error(
-                    f"The backup was made, but old backups could not be pruned: {prune_failure}")
+        # Even when no backup is due: a post-backup command that failed is
+        # tried again at the end of the next session, as the message says.
+        follow_up = backup.follow_up_backup(
+            result, db.get_setting('backup_retention', 'forever'),
+            db.get_setting('post_backup_command', ''), location, checked=due)
+        if follow_up['command_ran']:
+            if follow_up['command']:
+                print(f"[{label}] Post-backup command FAILED ({follow_up['command']})")
             else:
-                backup.clear_backup_error()
+                print(f"[{label}] Post-backup command completed")
+        if due:
             backup.record_backup_check()
     except Exception as e:
         print(f"[{label}] Backup warning: {e}")

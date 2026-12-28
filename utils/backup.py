@@ -12,11 +12,15 @@ import os
 import json
 import hashlib
 import re
+import secrets
+import stat
+import tempfile
 import zipfile
 import shutil
 import threading
 import time
 from datetime import datetime, timedelta
+from contextlib import contextmanager, nullcontext
 from functools import wraps
 from pathlib import Path
 
@@ -65,6 +69,15 @@ _TYPE_FROM_PREFIX = {
 }
 
 RESTORE_STAGING_DIR = DATA_ROOT / '.restore_staging'
+
+DB_ARCNAME = 'data/edgecase.db'
+METADATA_ARCNAME = '_backup_metadata.json'
+
+# Written into every zip from 2026-12-28 (METADATA_ARCNAME). Format 2 says
+# two things older zips cannot: which backup this one follows, so a missing
+# link shows even when the manifest is gone, and that the zip's list of
+# practice assets is complete, so a restore may remove assets it lacks.
+BACKUP_FORMAT = 2
 MANIFEST_FILE = BACKUPS_DIR / 'manifest.json'
 
 
@@ -113,6 +126,44 @@ def _checkpoint_db(db):
         print(f"Warning: WAL checkpoint before backup failed: {e}")
 
 
+def _walk_files(folder):
+    """Every file under folder, or an OSError if any part cannot be read.
+
+    Path.rglob skips a directory it may not open. The incremental backup
+    read that silence as "these files were deleted" and recorded it, so a
+    later restore removed good attachments. A folder that is not there is
+    simply empty; a folder that cannot be read stops the backup.
+    """
+    folder = Path(folder)
+
+    def refuse(error):
+        if (isinstance(error, FileNotFoundError)
+                and Path(error.filename or '') == folder):
+            return
+        raise error
+
+    found = []
+    for directory, _subdirs, names in os.walk(folder, onerror=refuse):
+        for name in names:
+            path = Path(directory) / name
+            try:
+                mode = path.stat().st_mode
+            except FileNotFoundError:
+                continue  # a link to nothing, or removed as we looked
+            if stat.S_ISREG(mode):
+                found.append(path)
+    return sorted(found)
+
+
+def _practice_assets():
+    """The uploaded logo and signature files in assets/."""
+    try:
+        entries = sorted(ASSETS_DIR.iterdir())
+    except FileNotFoundError:
+        return []
+    return [p for p in entries if is_practice_asset(p) and p.is_file()]
+
+
 def get_all_backup_files():
     """
     Get list of all files that should be backed up.
@@ -130,7 +181,7 @@ def get_all_backup_files():
     # it holds committed data not yet merged into edgecase.db — back it up
     # so the restored database isn't missing recent writes (CODE_REVIEW H7).
     wal_path = DATA_DIR / 'edgecase.db-wal'
-    if wal_path.exists():
+    if wal_path.exists() and wal_path.stat().st_size:
         files['data/edgecase.db-wal'] = wal_path
 
     # Security files (salt and secret key - essential for decryption)
@@ -159,20 +210,95 @@ def get_all_backup_files():
         files['data/.rk_pending'] = rk_pending_path
     
     # Attachments (all subdirectories)
-    if ATTACHMENTS_DIR.exists():
-        for filepath in ATTACHMENTS_DIR.rglob('*'):
-            if filepath.is_file() and not filepath.name.startswith('.'):
-                rel_path = filepath.relative_to(DATA_ROOT)
-                files[str(rel_path)] = filepath
-    
+    for filepath in _walk_files(ATTACHMENTS_DIR):
+        if not filepath.name.startswith('.'):
+            files[str(filepath.relative_to(DATA_ROOT))] = filepath
+
     # Assets (logo and signature only — see core.config.is_practice_asset)
-    if ASSETS_DIR.exists():
-        for filepath in ASSETS_DIR.iterdir():
-            if filepath.is_file() and is_practice_asset(filepath):
-                rel_path = filepath.relative_to(DATA_ROOT)
-                files[str(rel_path)] = filepath
+    for filepath in _practice_assets():
+        files[str(filepath.relative_to(DATA_ROOT))] = filepath
     
     return files
+
+
+@contextmanager
+def _snapshot(db=None):
+    """One consistent state of the practice, as {archive name: file to read}.
+
+    The database and key files are copied aside while no other writer can
+    commit, and the list of attachments is taken in the same moment. The
+    zip and the hashes are both made from what this returns. Before
+    2026-12-28 the live database was zipped and then read a second time
+    for its hash: a client saved between the two was missing from the zip
+    but counted as backed up, so the next backup skipped it as well.
+
+    Attachments are not copied. They are never rewritten in place, and
+    each is hashed as it goes into the zip.
+    """
+    _checkpoint_db(db)
+    holding = getattr(db, 'writes_held', None)
+    folder = Path(tempfile.mkdtemp(prefix='edgecase_backup_'))
+    try:
+        with holding() if holding else nullcontext():
+            files = get_all_backup_files()
+            for arcname, path in list(files.items()):
+                if arcname.startswith('data/'):
+                    copy = folder / Path(arcname).name
+                    shutil.copy2(path, copy)
+                    files[arcname] = copy
+        yield files
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _zip_and_hash(zf, path, arcname):
+    """Add one file to an open zip; return (sha256, size) of what went in."""
+    if arcname.startswith('data/'):
+        zf.write(path, arcname)      # a private copy: it cannot change
+        return get_file_hash(path), Path(path).stat().st_size
+    info = zipfile.ZipInfo.from_file(path, arcname, strict_timestamps=False)
+    info.compress_type = zf.compression
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, 'rb') as source, zf.open(info, 'w') as target:
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(chunk)
+            size += len(chunk)
+            target.write(chunk)
+    return digest.hexdigest(), size
+
+
+def _zip_metadata(backup_type, chain_id, sequence=0, previous=None, deleted=()):
+    return json.dumps({
+        'app': APP_ID, 'format': BACKUP_FORMAT, 'type': backup_type,
+        'chain_id': chain_id, 'sequence': sequence, 'previous': previous,
+        'deleted_files': list(deleted)})
+
+
+def read_backup_metadata(path):
+    """What a backup zip says about itself, or {} for an older or damaged
+    one. Only ever compared with other names; never used as a path."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if METADATA_ARCNAME not in zf.namelist():
+                return {}
+            data = json.loads(zf.read(METADATA_ARCNAME))
+    except Exception:
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get('format'), int):
+        return {}
+    return data
+
+
+def _zip_holds_database(path):
+    """True if the zip has a database in it, False if not, None if it
+    cannot be read."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return any(i.filename == DB_ARCNAME and i.file_size
+                       for i in zf.infolist())
+    except Exception:
+        return None
 
 
 def get_file_hashes():
@@ -266,10 +392,50 @@ def save_manifest(manifest):
         if not destination.is_dir():
             continue
         try:
-            _atomic_write_text(destination / 'manifest.json', payload)
+            kept = _entries_only_this_folder_knows(destination, manifest)
+            sidecar = payload if not kept else json.dumps(
+                {**manifest, 'backups': kept + list(manifest['backups'])}, indent=2)
+            _atomic_write_text(destination / 'manifest.json', sidecar)
             record_backup_location(destination)
         except Exception as e:
             print(f"Warning: could not write manifest sidecar to {destination}: {e}")
+
+
+def _entries_only_this_folder_knows(folder, manifest):
+    """Backups in a folder that our own manifest does not list.
+
+    After the local manifest is lost, the first new backup used to replace
+    the folder's catalogue with one naming only itself, and recovery, which
+    trusts the catalogue, then showed none of the older backups lying
+    beside it. They are carried forward instead, in the folder's copy only:
+    our manifest does not adopt them, so pruning never touches them.
+    """
+    ours = {Path(str(e.get('filename'))).name for e in manifest['backups']}
+    try:
+        present = {p.name for p in folder.iterdir()
+                   if _BACKUP_FILENAME_RE.match(p.name)}
+    except OSError:
+        return []
+    if not present - ours:
+        return []
+    try:
+        with open(folder / 'manifest.json') as f:
+            listed = json.load(f)['backups']
+        entries = [dict(e) for e in listed
+                   if isinstance(e, dict) and isinstance(e.get('filename'), str)
+                   and isinstance(e.get('created_at'), str)
+                   and isinstance(e.get('chain_id'), str)
+                   and e.get('type') in _TYPE_FROM_PREFIX.values()]
+    except Exception:
+        entries = reconstruct_manifest_entries(folder)
+    kept = []
+    for entry in entries:
+        # A bare name in this folder, whatever the catalogue said (rule 2).
+        name = Path(entry['filename']).name
+        if name in present and name not in ours:
+            ours.add(name)
+            kept.append({**entry, 'filename': name, 'backup_dir': str(folder)})
+    return kept
 
 
 def manifest_destinations(manifest):
@@ -417,13 +583,27 @@ def _discard_reservation(path):
         pass
 
 
+def belongs_to_another_app(folder):
+    """True if a folder's catalogue is stamped by another application, whose
+    index a backup written here would replace."""
+    folder = Path(folder)
+    if _same_dir(folder, BACKUPS_DIR):
+        return False
+    stamp = read_folder_stamp(folder)
+    return stamp is not None and stamp.get('app') != APP_ID
+
+
 def validate_backup_location(backup_dir):
     """
     Validate that backup location is accessible and writable.
     Returns (success, error_message) tuple.
     """
     backup_dir = Path(backup_dir)
-    
+
+    if belongs_to_another_app(backup_dir):
+        return False, ("That folder holds another application's backups. "
+                       "Choose a different folder for EdgeCase.")
+
     # Check if it's a cloud folder
     cloud_indicators = ['iCloud', 'CloudDocs', 'Dropbox', 'Google Drive', 'OneDrive', 'CloudStorage']
     is_cloud = any(indicator in str(backup_dir) for indicator in cloud_indicators)
@@ -458,15 +638,77 @@ def validate_backup_location(backup_dir):
         return False, f"Cannot access backup location: {e}"
 
 
+def _chain_entries(manifest, chain_id):
+    """A chain's manifest entries in order, or [] if it has no full backup."""
+    entries = [b for b in manifest['backups']
+               if chain_id and b.get('chain_id') == chain_id]
+    fulls = [b for b in entries if b['type'] == 'full']
+    if not fulls:
+        return []
+    return fulls[-1:] + sorted((b for b in entries if b['type'] == 'incremental'),
+                               key=lambda b: b['created_at'])
+
+
+def _chain_problems(entries, thorough=False):
+    """What stops a chain from being restored to its end; [] if nothing.
+
+    Opening each zip reads only its index, which is enough before adding
+    to a chain. `thorough` reads every byte, and is used before deleting
+    older backups that this chain is meant to replace.
+    """
+    if not entries:
+        return ['no full backup']
+    paths = [resolve_backup_dir(b) / b['filename'] for b in entries]
+    if thorough:
+        problems = verify_restore_point_files({'files_needed': paths})
+    else:
+        problems = []
+        for path in paths:
+            try:
+                with zipfile.ZipFile(path) as zf:
+                    zf.namelist()
+            except Exception as e:
+                problems.append(f'{path.name}: {type(e).__name__}')
+    if not problems and _zip_holds_database(paths[0]) is False:
+        problems.append(f'{paths[0].name}: no database in it')
+    return problems
+
+
+def _needs_full(manifest, target_dir):
+    """Must the next backup start a new chain?
+
+    Yes when there is no chain to add to, when the current one is a week
+    old or lives in another folder (an incremental there could not be
+    restored on its own), or when any file it depends on is missing or
+    unreadable. The last was not checked until 2026-12-28: with the full
+    backup's file gone, EdgeCase went on adding incrementals that nothing
+    could restore, and pruning then took them for the newest good chain.
+    """
+    if not manifest.get('last_full_hashes'):
+        return True
+    chain = _chain_entries(manifest, manifest.get('current_chain_id'))
+    if not chain:
+        return True
+    full = chain[0]
+    # Calendar days, not hours
+    started = datetime.fromisoformat(full['created_at']).date()
+    if (datetime.now().date() - started).days >= 7:
+        return True
+    if _same_dir(target_dir, resolve_backup_dir(full)) is False:
+        return True
+    problems = _chain_problems(chain)
+    if problems:
+        print(f"Backup: starting a new full backup, the current chain is "
+              f"not complete ({'; '.join(problems)})")
+        return True
+    return False
+
+
 @_serialized
 def create_backup(backup_dir=None, db=None):
     """
-    Create a backup, automatically deciding between full and incremental.
-
-    Decision logic:
-    - No previous backups → full
-    - Last full backup > 7 days old → full
-    - Otherwise → incremental (only changed files)
+    Create a backup, automatically deciding between full and incremental
+    (see _needs_full).
 
     Args:
         backup_dir: Optional custom backup directory (for cloud folders)
@@ -476,39 +718,9 @@ def create_backup(backup_dir=None, db=None):
     Returns:
         dict with backup info, or None if no changes (for incremental)
     """
-    manifest = load_manifest()
-    
-    # Decide: full or incremental?
-    need_full = False
-    
-    if not manifest['backups']:
-        need_full = True  # No backups exist
-    elif not manifest['last_full_hashes']:
-        need_full = True  # No hash baseline
-    else:
-        # Check age of last full backup (calendar days, not hours)
-        full_backups = [b for b in manifest['backups'] if b['type'] == 'full']
-        if full_backups:
-            last_full = max(full_backups, key=lambda x: x['created_at'])
-            last_full_date = datetime.fromisoformat(last_full['created_at']).date()
-            if (datetime.now().date() - last_full_date).days >= 7:
-                need_full = True
-            # A different folder from the one holding the current chain's
-            # full backup starts its own chain. An incremental written
-            # there would depend on a full that lives somewhere else, so
-            # the new folder — usually a cloud folder chosen precisely for
-            # disaster recovery — could not be restored from on its own
-            # until the next weekly full.
-            target_dir = Path(backup_dir) if backup_dir else BACKUPS_DIR
-            if _same_dir(target_dir, resolve_backup_dir(last_full)) is False:
-                need_full = True
-        else:
-            need_full = True  # No full backup exists
-    
-    if need_full:
+    if _needs_full(load_manifest(), Path(backup_dir) if backup_dir else BACKUPS_DIR):
         return create_full_backup(backup_dir, db=db)
-    else:
-        return create_incremental_backup(backup_dir, db=db)
+    return create_incremental_backup(backup_dir, db=db)
 
 
 def _same_dir(a, b):
@@ -517,6 +729,36 @@ def _same_dir(a, b):
         return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
     except OSError:
         return None
+
+
+def _checked_location(backup_dir):
+    backup_dir = Path(backup_dir) if backup_dir else BACKUPS_DIR
+    valid, error = validate_backup_location(backup_dir)
+    if not valid:
+        raise ValueError(error)
+    return backup_dir
+
+
+def _write_zip(backup_path, files, metadata, db):
+    """Fill a reserved zip and check it. Returns ({name: hash}, total size).
+    Any failure removes the reservation, which is only ever our own file."""
+    hashes = {}
+    total_size = 0
+    try:
+        with zipfile.ZipFile(backup_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for arcname, path in files.items():
+                hashes[arcname], size = _zip_and_hash(zf, path, arcname)
+                total_size += size
+            zf.writestr(METADATA_ARCNAME, metadata)
+    except OSError as e:
+        _discard_reservation(backup_path)
+        raise ValueError(f"Failed to create backup: {e}")
+    except BaseException:
+        _discard_reservation(backup_path)
+        raise
+    # Zip CRCs + DB integrity_check when db provided
+    verify_backup(backup_path, db=db)
+    return hashes, total_size
 
 
 @_serialized
@@ -531,54 +773,22 @@ def create_full_backup(backup_dir=None, db=None):
     Returns:
         dict with backup info or raises exception
     """
-    if backup_dir is None:
-        backup_dir = BACKUPS_DIR
-    else:
-        backup_dir = Path(backup_dir)
-    
-    # Validate location before starting
-    valid, error = validate_backup_location(backup_dir)
-    if not valid:
-        raise ValueError(error)
-    
-    # Flush WAL into the main database file before snapshotting it
-    _checkpoint_db(db)
+    backup_dir = _checked_location(backup_dir)
 
-    files = get_all_backup_files()
-    if not files:
-        raise ValueError("No files to backup")
+    with _snapshot(db) as files:
+        if not files:
+            raise ValueError("No files to backup")
+        backup_path, stamp = reserve_backup_path(backup_dir, 'full')
+        # Unique by itself. The name is only reserved within one folder, so
+        # two folders backed up in one second shared a chain id, and only
+        # one of the two showed as a restore point.
+        chain_id = f"{stamp.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+        hashes, total_size = _write_zip(
+            backup_path, files, _zip_metadata('full', chain_id), db)
 
-    backup_path, stamp = reserve_backup_path(backup_dir, 'full')
-    filename = backup_path.name
-
-    # Calculate hashes before backup
-    hashes = {}
-    total_size = 0
-    
-    # Create zip archive over the reservation. Any failure removes only
-    # our own reserved file (see reserve_backup_path).
-    try:
-        with zipfile.ZipFile(backup_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for rel_path, abs_path in files.items():
-                zf.write(abs_path, rel_path)
-                hashes[rel_path] = get_file_hash(abs_path)
-                total_size += abs_path.stat().st_size
-    except OSError as e:
-        _discard_reservation(backup_path)
-        raise ValueError(f"Failed to create backup: {e}")
-    except BaseException:
-        _discard_reservation(backup_path)
-        raise
-
-    # Verify backup (zip CRCs + DB integrity_check when db provided)
-    verify_backup(backup_path, db=db)
-
-    # Update manifest
     manifest = load_manifest()
-    chain_id = stamp.strftime('%Y%m%d_%H%M%S')
-    
     backup_info = {
-        'filename': filename,
+        'filename': backup_path.name,
         'type': 'full',
         'chain_id': chain_id,
         'created_at': datetime.now().isoformat(),
@@ -587,12 +797,10 @@ def create_full_backup(backup_dir=None, db=None):
         'backup_size': backup_path.stat().st_size,
         'backup_dir': str(backup_dir)
     }
-    
     manifest['backups'].append(backup_info)
     manifest['last_full_hashes'] = hashes
     manifest['current_chain_id'] = chain_id
     save_manifest(manifest)
-    
     return backup_info
 
 
@@ -609,77 +817,34 @@ def create_incremental_backup(backup_dir=None, db=None):
         dict with backup info, or None if no changes
     """
     manifest = load_manifest()
-
-    if not manifest['last_full_hashes']:
-        # No previous backup, need full backup first
+    if _needs_full(manifest, Path(backup_dir) if backup_dir else BACKUPS_DIR):
         return create_full_backup(backup_dir, db=db)
 
-    if backup_dir is None:
-        backup_dir = BACKUPS_DIR
-    else:
-        backup_dir = Path(backup_dir)
-
-    # Validate location before starting
-    valid, error = validate_backup_location(backup_dir)
-    if not valid:
-        raise ValueError(error)
-
-    # Flush WAL into the main database file before hashing/snapshotting
-    _checkpoint_db(db)
-
-    # Get current state
-    current_hashes = get_file_hashes()
+    backup_dir = _checked_location(backup_dir)
     previous_hashes = manifest['last_full_hashes']
-    
-    # Find changes
-    changed_files = {}
-    files = get_all_backup_files()
-    
-    for rel_path, current_hash in current_hashes.items():
-        if rel_path not in previous_hashes or previous_hashes[rel_path] != current_hash:
-            changed_files[rel_path] = files[rel_path]
-    
-    # Check for deleted files (track in manifest but don't include in zip)
-    deleted_files = [p for p in previous_hashes if p not in current_hashes]
-    
-    if not changed_files and not deleted_files:
-        # No changes - update baseline anyway to prevent WAL checkpoint
-        # hash differences from appearing as false positives next time
-        manifest['last_full_hashes'] = current_hashes
-        save_manifest(manifest)
-        return None
-    
-    backup_path, _stamp = reserve_backup_path(backup_dir, 'incr')
-    filename = backup_path.name
+    chain = _chain_entries(manifest, manifest['current_chain_id'])
 
-    total_size = 0
-    
-    # Create zip with only changed files, over the reservation
-    try:
-        with zipfile.ZipFile(backup_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for rel_path, abs_path in changed_files.items():
-                zf.write(abs_path, rel_path)
-                total_size += abs_path.stat().st_size
-            
-            # Include a metadata file listing deleted files
-            if deleted_files:
-                metadata = {'deleted_files': deleted_files}
-                zf.writestr('_backup_metadata.json', json.dumps(metadata))
-    except OSError as e:
-        _discard_reservation(backup_path)
-        raise ValueError(f"Failed to create backup: {e}")
-    except BaseException:
-        _discard_reservation(backup_path)
-        raise
+    with _snapshot(db) as files:
+        current_hashes = {name: get_file_hash(path) for name, path in files.items()}
+        changed_files = {name: path for name, path in files.items()
+                         if previous_hashes.get(name) != current_hashes[name]}
+        deleted_files = [p for p in previous_hashes if p not in current_hashes]
 
-    # Verify backup (zip CRCs + DB integrity_check when db provided)
-    verify_backup(backup_path, db=db)
+        if DB_ARCNAME in deleted_files:
+            raise ValueError("The database file is missing. No backup was made.")
+        if not changed_files and not deleted_files:
+            return None
 
-    # Update manifest
+        backup_path, _stamp = reserve_backup_path(backup_dir, 'incr')
+        metadata = _zip_metadata('incremental', manifest['current_chain_id'],
+                                 len(chain), chain[-1]['filename'], deleted_files)
+        written, total_size = _write_zip(backup_path, changed_files, metadata, db)
+
     backup_info = {
-        'filename': filename,
+        'filename': backup_path.name,
         'type': 'incremental',
         'chain_id': manifest['current_chain_id'],
+        'previous': chain[-1]['filename'],
         'created_at': datetime.now().isoformat(),
         'file_count': len(changed_files),
         'deleted_count': len(deleted_files),
@@ -687,19 +852,15 @@ def create_incremental_backup(backup_dir=None, db=None):
         'backup_size': backup_path.stat().st_size,
         'backup_dir': str(backup_dir)
     }
-    
     manifest['backups'].append(backup_info)
-    # Update hashes to current state
-    manifest['last_full_hashes'] = current_hashes
+    # What the zip holds, not what was on disk a moment before it
+    manifest['last_full_hashes'] = {**current_hashes, **written}
     save_manifest(manifest)
-    
     return backup_info
 
 
-def verify_backup(backup_path, db=None):
-    """
-    Verify backup zip integrity. Raises ValueError (and deletes the
-    partial backup) if verification fails.
+def check_backup_file(backup_path, db=None):
+    """Raise ValueError if a backup zip is damaged. Never changes it.
 
     Always checks zip CRCs. When a live Database handle is provided, also
     extracts the zipped edgecase.db to a temp dir and runs SQLCipher's
@@ -712,27 +873,37 @@ def verify_backup(backup_path, db=None):
     try:
         with zipfile.ZipFile(backup_path, 'r') as zf:
             bad_file = zf.testzip()
-            if bad_file:
-                # Delete corrupted backup
-                os.remove(backup_path)
-                raise ValueError(f"Backup verification failed: {bad_file} is corrupted")
     except zipfile.BadZipFile:
-        os.remove(backup_path)
         raise ValueError("Backup file is corrupted")
-
+    if bad_file:
+        raise ValueError(f"Backup verification failed: {bad_file} is corrupted")
     if db is not None:
         _verify_zipped_database(backup_path, db)
+
+
+def verify_backup(backup_path, db=None):
+    """Check a backup just written, and discard it if it is no good.
+
+    Only for the code that made the file. Anything looking at an existing
+    backup uses check_backup_file: the check before a key rotation used
+    this one, and so deleted a damaged backup it had only meant to look at.
+    """
+    try:
+        check_backup_file(backup_path, db)
+    except ValueError as e:
+        _discard_reservation(Path(backup_path))
+        if 'integrity check' in str(e):
+            raise ValueError(f"{e} The backup was discarded — please try again.") from e
+        raise
 
 
 def _verify_zipped_database(backup_path, db):
     """Run PRAGMA integrity_check on the database copy inside a backup zip.
 
-    Deletes the backup and raises ValueError if the copy is unreadable or
-    fails the integrity check. No-op if the zip contains no database
+    Raises ValueError if the copy is unreadable or fails the integrity
+    check. No-op if the zip contains no database
     (e.g. an incremental with only attachment changes).
     """
-    import tempfile
-
     db_arcname = 'data/edgecase.db'
     wal_arcname = 'data/edgecase.db-wal'
 
@@ -777,14 +948,11 @@ def _verify_zipped_database(backup_path, db):
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     if error is not None or result is None or str(result).lower() != 'ok':
-        # Torn/corrupt database copy — remove the bad backup and fail loudly
-        if os.path.exists(backup_path):
-            os.remove(backup_path)
+        # Torn/corrupt database copy — fail loudly
         detail = error if error is not None else (result or 'no result')
         raise ValueError(
             f"Backup verification failed: backed-up database failed "
-            f"integrity check ({detail}). The backup was discarded — "
-            f"please try again."
+            f"integrity check ({detail})."
         )
 
 
@@ -884,7 +1052,9 @@ def build_restore_points(backups, override_dir=None):
         if chain_id == 'pre_restore':
             for backup in chain['pre_restore']:
                 backup_path = resolve(backup)
-                if backup_path.exists():
+                # A safety copy without a database (made before there was
+                # a practice) keeps files, but there is nothing to restore.
+                if backup_path.exists() and _zip_holds_database(backup_path) is not False:
                     # Format date with time
                     created = datetime.fromisoformat(backup['created_at'])
                     display_time = created.strftime('%b %d, %Y at %I:%M %p').replace(' 0', ' ')
@@ -942,8 +1112,15 @@ def build_restore_points(backups, override_dir=None):
 
         # Each incremental in the chain is also a restore point
         files_needed = [str(backup_path)]
+        last_name = full_backup['filename']
         for i, incr in enumerate(chain['incrementals']):
             incr_path = resolve(incr)
+
+            # Newer backups name the one they follow, so a link missing
+            # from the list itself is seen too.
+            if incr.get('previous') and incr['previous'] != last_name:
+                missing_file = missing_file or str(incr['previous'])
+            last_name = incr['filename']
 
             if not incr_path.exists():
                 # Gap in the chain: this zip is gone, so it can't be a
@@ -1001,6 +1178,7 @@ def build_restore_points(backups, override_dir=None):
     return restore_points
 
 
+@_serialized
 def prepare_restore(restore_point_id, db=None):
     """
     Prepare for restore by extracting to staging folder.
@@ -1034,7 +1212,7 @@ class UnsafeBackupError(ValueError):
     """A backup's own contents name a path outside the restore."""
 
 
-def _checked_deleted_files(backup_path, zf, names):
+def _checked_deleted_files(backup_path, zf, names, staging=None):
     """The 'deleted since the previous backup' list of one backup zip, as
     paths inside the staging folder.
 
@@ -1070,7 +1248,8 @@ def _checked_deleted_files(backup_path, zf, names):
     if not isinstance(listed, list):
         raise refuse("its file list is not in the expected form")
 
-    root = RESTORE_STAGING_DIR.resolve()
+    staging = staging or RESTORE_STAGING_DIR
+    root = staging.resolve()
     checked = []
     for rel_path in listed:
         if not isinstance(rel_path, str) or not rel_path or '\x00' in rel_path:
@@ -1078,13 +1257,14 @@ def _checked_deleted_files(backup_path, zf, names):
         parts = Path(rel_path).parts
         if Path(rel_path).is_absolute() or '..' in parts:
             raise refuse("its file list names a file outside the backup")
-        staged_path = (RESTORE_STAGING_DIR / rel_path).resolve()
+        staged_path = (staging / rel_path).resolve()
         if root not in staged_path.parents:
             raise refuse("its file list names a file outside the backup")
         checked.append(staged_path)
     return checked
 
 
+@_serialized
 def prepare_restore_from_point(point, db=None):
     """Stage a restore from an already-resolved restore point.
 
@@ -1096,89 +1276,108 @@ def prepare_restore_from_point(point, db=None):
     # Read every backup's deleted-files list BEFORE touching anything, so
     # a backup that is refused (UnsafeBackupError) stages nothing, clears
     # no earlier staging and makes no safety backup.
-    for backup_path in point['files_needed']:
+    files_needed = [Path(p) for p in point['files_needed']]
+    has_database = False
+    for index, backup_path in enumerate(files_needed):
         with zipfile.ZipFile(backup_path, 'r') as zf:
             _checked_deleted_files(backup_path, zf, zf.namelist())
+        has_database = has_database or bool(_zip_holds_database(backup_path))
+        previous = read_backup_metadata(backup_path).get('previous')
+        if previous and (index == 0 or files_needed[index - 1].name != previous):
+            raise ValueError(
+                f"Cannot restore this backup: '{previous}', which it builds "
+                f"on, is missing. Choose an earlier restore point.")
+    if not has_database:
+        raise ValueError("Cannot restore this backup: there is no practice "
+                         "database in it. Choose a different restore point.")
 
     # Create pre-restore backup first (safety net)
     create_pre_restore_backup(db=db)
 
-    # Clear any existing staging
-    if RESTORE_STAGING_DIR.exists():
-        shutil.rmtree(RESTORE_STAGING_DIR)
-
-    RESTORE_STAGING_DIR.mkdir(parents=True)
-
-    # Replay the chain in order. Deletions are applied PER ZIP, straight
-    # after that zip's own extraction — not accumulated and applied at
-    # the end. Accumulating them loses delete-then-recreate: a file
-    # deleted in incremental N and recreated in N+1 gets extracted
-    # correctly by N+1 and then removed by N's stale tombstone, so the
-    # restore reports success while reconstructing a state that never
-    # existed. Real for EdgeCase: delete the practice logo, later upload
-    # a new one at the same `assets/logo.png` path, and the old sequence
-    # restored a practice with no logo at all. Per-zip ordering is
-    # unambiguous because a path cannot be both changed and deleted
-    # within a single backup.
-    for backup_path in point['files_needed']:
-        with zipfile.ZipFile(backup_path, 'r') as zf:
-            names = zf.namelist()
-
-            for name in names:
-                if name != '_backup_metadata.json':
-                    zf.extract(name, RESTORE_STAGING_DIR)
-
-            for staged_path in _checked_deleted_files(backup_path, zf, names):
-                if staged_path.is_file():
-                    staged_path.unlink()
-
-    # Write restore marker
-    marker = {
-        'restore_point_id': point['id'],
-        'prepared_at': datetime.now().isoformat(),
-        'point_info': point
-    }
-    with open(RESTORE_STAGING_DIR / '.restore_marker', 'w') as f:
-        json.dump(marker, f)
+    # Everything is built beside the staging folder and moved into place
+    # only when it is complete, marker included. A failure (a full disk, a
+    # crash) leaves any earlier prepared restore as it was, and never half
+    # of this one.
+    building = _building_dir()
+    if building.exists():
+        shutil.rmtree(building)
+    building.mkdir(parents=True)
+    try:
+        _replay_chain(files_needed, building)
+        staged_db = building / DB_ARCNAME
+        if not staged_db.is_file() or not staged_db.stat().st_size:
+            raise ValueError("Cannot restore this backup: the practice "
+                             "database is missing from it.")
+        _atomic_write_text(building / '.restore_marker', json.dumps({
+            'restore_point_id': point['id'],
+            'prepared_at': datetime.now().isoformat(),
+            'point_info': point,
+            'complete_inventory': bool(read_backup_metadata(files_needed[-1])),
+        }))
+        if RESTORE_STAGING_DIR.exists():
+            shutil.rmtree(RESTORE_STAGING_DIR)
+        os.replace(building, RESTORE_STAGING_DIR)
+    except BaseException:
+        shutil.rmtree(building, ignore_errors=True)
+        raise
 
     return str(RESTORE_STAGING_DIR)
+
+
+def _building_dir():
+    return RESTORE_STAGING_DIR.with_name(RESTORE_STAGING_DIR.name + '_building')
+
+
+def _replay_chain(files_needed, staging):
+    """Extract a chain in order into a staging folder.
+
+    Deletions are applied PER ZIP, straight after that zip's own extraction
+    — not accumulated and applied at the end. Accumulating them loses
+    delete-then-recreate: a file deleted in incremental N and recreated in
+    N+1 gets extracted correctly by N+1 and then removed by N's stale
+    tombstone, so the restore reports success while reconstructing a state
+    that never existed. Real for EdgeCase: delete the practice logo, later
+    upload a new one at the same `assets/logo.png` path, and the old
+    sequence restored a practice with no logo at all. Per-zip ordering is
+    unambiguous because a path cannot be both changed and deleted within a
+    single backup.
+    """
+    for backup_path in files_needed:
+        with zipfile.ZipFile(backup_path, 'r') as zf:
+            names = zf.namelist()
+            for name in names:
+                if name != METADATA_ARCNAME:
+                    zf.extract(name, staging)
+            for staged_path in _checked_deleted_files(backup_path, zf, names, staging):
+                if staged_path.is_file():
+                    staged_path.unlink()
 
 
 @_serialized
 def create_pre_restore_backup(db=None):
     """Create a backup of current state before restore (safety net).
 
+    Returns None when there is no practice to protect. A new installation
+    already has its own secret key file; a zip of only that was offered as
+    a restore point, and restoring it broke the practice it was used on.
+
     Args:
         db: Optional live Database handle (WAL checkpoint + DB verification)
     """
     ensure_backup_dir()
 
-    # Flush WAL into the main database file before snapshotting it
-    _checkpoint_db(db)
+    with _snapshot(db) as files:
+        if not set(files) - {'data/.secret_key'}:
+            return None  # Nothing to back up
+        # Reserve only now, after the early return, so we never leave an
+        # empty reserved file behind.
+        backup_path, _stamp = reserve_backup_path(BACKUPS_DIR, 'pre_restore')
+        _write_zip(backup_path, files, _zip_metadata('pre_restore', 'pre_restore'), db)
 
-    files = get_all_backup_files()
-    if not files:
-        return None  # Nothing to back up
-
-    # Reserve only now, after the early return, so we never leave an
-    # empty reserved file behind.
-    backup_path, _stamp = reserve_backup_path(BACKUPS_DIR, 'pre_restore')
-    filename = backup_path.name
-
-    try:
-        with zipfile.ZipFile(backup_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for rel_path, abs_path in files.items():
-                zf.write(abs_path, rel_path)
-    except BaseException:
-        _discard_reservation(backup_path)
-        raise
-
-    verify_backup(backup_path, db=db)
-    
     # Add to manifest
     manifest = load_manifest()
     manifest['backups'].append({
-        'filename': filename,
+        'filename': backup_path.name,
         'type': 'pre_restore',
         'chain_id': 'pre_restore',
         'created_at': datetime.now().isoformat(),
@@ -1187,126 +1386,241 @@ def create_pre_restore_backup(db=None):
         'backup_dir': str(BACKUPS_DIR)
     })
     save_manifest(manifest)
-    
+
     return str(backup_path)
 
 
 def check_restore_pending():
-    """Check if there's a pending restore to complete."""
+    """The marker of a prepared restore, or None. A marker that cannot be
+    read is not a prepared restore, and must not stop EdgeCase starting."""
     marker_path = RESTORE_STAGING_DIR / '.restore_marker'
-    if marker_path.exists():
-        with open(marker_path, 'r') as f:
-            return json.load(f)
-    return None
+    try:
+        marker = json.loads(marker_path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        print(f"Warning: ignoring an unreadable restore marker: {e}")
+        return None
+    if not isinstance(marker, dict) or not isinstance(marker.get('point_info'), dict):
+        print("Warning: ignoring a restore marker that makes no sense")
+        return None
+    return marker
 
 
+class RestoreStuckError(RuntimeError):
+    """A failed restore could not be undone. The files are safe, but not in
+    place, so nothing may open the practice until this is sorted out."""
+
+
+# Key state is MIRRORED, not merged: a key file absent from the backup is
+# removed, so restoring a pre-migration (v1) backup does not leave a stale
+# .keyinfo behind that would misroute key derivation at login, and an old
+# database never sits under the current key files, which cannot open it.
+# .rk_pending is mirrored too: it describes the keyinfo being restored.
+# The -wal and -shm sidecars go with the database they belong to: left
+# behind, SQLite may replay old frames into the restored file.
+_RESTORED_DATA_FILES = ('edgecase.db', 'edgecase.db-wal', 'edgecase.db-shm',
+                        '.salt', '.secret_key', '.keyinfo', '.rk_pending')
+
+
+def _restore_journal():
+    return RESTORE_STAGING_DIR.with_name('.restore_journal')
+
+
+def _previous_dir():
+    """Where the live files wait while a restore replaces them."""
+    return RESTORE_STAGING_DIR.with_name('.restore_previous')
+
+
+def _live_items():
+    """Everything a restore replaces, as {name: live path}, if present."""
+    items = {f'data/{name}': DATA_DIR / name for name in _RESTORED_DATA_FILES}
+    items['attachments'] = ATTACHMENTS_DIR
+    items.update({f'assets/{p.name}': p for p in _practice_assets()})
+    return {name: path for name, path in items.items() if os.path.lexists(path)}
+
+
+def _live_path(name):
+    folder, _, rest = name.partition('/')
+    if folder == 'attachments':
+        return ATTACHMENTS_DIR
+    return (DATA_DIR if folder == 'data' else ASSETS_DIR) / rest
+
+
+def _remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def _flush_to_disk(path):
+    """Have the disk hold a copied file before we rely on it."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _copy_flushed(source, target):
+    shutil.copy2(source, target)
+    _flush_to_disk(target)
+
+
+def _undo_restore(journal):
+    """Put the live files back as they were. Safe to repeat: each step
+    either has happened or has not."""
+    previous = _previous_dir()
+    for name in journal['replaces']:
+        live, saved = _live_path(name), previous / name
+        if os.path.lexists(saved):
+            _remove(live)
+            live.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(saved, live)
+        elif name not in journal['had']:
+            _remove(live)       # the restore brought it
+        # else: it had not been moved yet, so it is where it belongs
+
+
+def recover_interrupted_restore():
+    """Settle a restore that was cut off by a crash or power failure.
+
+    The journal says how far it got. Before the commit the old files go
+    back and the restore stays prepared, so startup tries it again; after
+    the commit only the tidying is left. Returns True if it did anything.
+    """
+    journal_path = _restore_journal()
+    if not journal_path.exists():
+        # Nothing was replaced. A folder left by the very last step, or by
+        # a stop before the first, holds nothing that is not also live.
+        return False
+    try:
+        journal = json.loads(journal_path.read_text())
+        if journal['state'] == 'committed':
+            _tidy_after_restore()
+        else:
+            _undo_restore(journal)
+            journal_path.unlink()
+            _remove(_previous_dir())
+    except Exception as e:
+        raise RestoreStuckError(
+            f"An interrupted restore could not be undone: {e}") from e
+    return True
+
+
+def _tidy_after_restore():
+    """After the commit. The journal goes last, so a stop here resumes here."""
+    _remove(RESTORE_STAGING_DIR)
+    _remove(_previous_dir())
+    _restore_journal().unlink()
+
+
+@_serialized
 def complete_restore():
     """
     Complete a pending restore by replacing production files.
     Should be called at startup before database is opened.
-    
+
+    All or nothing. The live files are moved aside, not deleted, until
+    every restored file is in place; a journal on disk records it, so a
+    failure is undone here and a crash is undone at the next start. Either
+    way the restore stays prepared. Until 2026-12-28 a copy that failed
+    halfway left the old database among newer files and forgot that a
+    restore had been under way.
+
+    Consequence for the user: after restoring, log in with the password
+    that was in effect WHEN THE BACKUP WAS TAKEN.
+
     Returns dict with restore info or None if no restore pending.
     """
+    recover_interrupted_restore()
+
     marker = check_restore_pending()
     if not marker:
         return None
-    
-    # Replace database
-    staged_db = RESTORE_STAGING_DIR / 'data' / 'edgecase.db'
-    if staged_db.exists():
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        target_db = DATA_DIR / 'edgecase.db'
-        if target_db.exists():
-            target_db.unlink()
-        # Remove stale WAL/SHM sidecars from the previous database.
-        # If they survive (e.g. after a crash, when no clean-exit
-        # checkpoint ran), SQLite may replay old WAL frames into the
-        # freshly restored file and corrupt it.
-        for suffix in ('-wal', '-shm'):
-            sidecar = DATA_DIR / f'edgecase.db{suffix}'
-            if sidecar.exists():
-                sidecar.unlink()
-        shutil.copy2(staged_db, target_db)
-        # If the backup captured a WAL sidecar (taken without a
-        # checkpoint), restore it alongside the database so SQLite
-        # replays its committed frames instead of losing them
-        staged_wal = RESTORE_STAGING_DIR / 'data' / 'edgecase.db-wal'
-        if staged_wal.exists():
-            shutil.copy2(staged_wal, DATA_DIR / 'edgecase.db-wal')
 
-    # Replace key material (.salt, .secret_key, .keyinfo) so the restored
-    # database is paired with the key files it was encrypted under. The
-    # backup deliberately captures these (see get_all_backup_files);
-    # restoring the database WITHOUT them leaves an old database sitting
-    # under the CURRENT key files, which cannot be opened after any
-    # intervening password change or crypto migration. Key state is
-    # MIRRORED, not merged: a key file absent from the backup is deleted
-    # from disk, so restoring a pre-migration (v1) backup does not leave a
-    # stale .keyinfo behind that would misroute key derivation at login
-    # (keyinfo_exists() would select the v2/v3 path for a v1 database).
-    # The .rk_pending acknowledgement flag is mirrored for the same
-    # reason: it describes the keyinfo being restored, not the one being
-    # replaced. The pre-restore safety backup created in prepare_restore
-    # holds the current key files if they are ever needed again.
-    #
-    # Consequence for the user: after restoring, log in with the password
-    # that was in effect WHEN THE BACKUP WAS TAKEN.
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
     staged_data = RESTORE_STAGING_DIR / 'data'
-    for name in ('.salt', '.secret_key', '.keyinfo', '.rk_pending'):
-        staged = staged_data / name
-        target = DATA_DIR / name
-        if staged.exists():
-            shutil.copy2(staged, target)
-        elif target.exists():
-            target.unlink()
+    if not (staged_data / 'edgecase.db').is_file():
+        raise ValueError("The prepared restore has no database in it. "
+                         "Cancel it and choose a different restore point.")
 
-    # Replace attachments
-    staged_attachments = RESTORE_STAGING_DIR / 'attachments'
-    if staged_attachments.exists():
-        if ATTACHMENTS_DIR.exists():
-            shutil.rmtree(ATTACHMENTS_DIR)
-        shutil.copytree(staged_attachments, ATTACHMENTS_DIR)
-    
-    # Replace assets (logo, signature)
+    incoming = {f'data/{name}': staged_data / name for name in _RESTORED_DATA_FILES
+                if (staged_data / name).is_file()}
     staged_assets = RESTORE_STAGING_DIR / 'assets'
-    if staged_assets.exists():
-        for filepath in staged_assets.iterdir():
-            if filepath.is_file() and is_practice_asset(filepath):
-                ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-                target = ASSETS_DIR / filepath.name
-                if filepath.stem in ('logo', 'signature'):
-                    # Legacy fixed names: remove any existing copy with a
-                    # different extension
-                    for existing in ASSETS_DIR.glob(f'{filepath.stem}.*'):
-                        existing.unlink()
-                shutil.copy2(filepath, target)
-    
-    # Clean up staging
-    shutil.rmtree(RESTORE_STAGING_DIR)
+    if staged_assets.is_dir():
+        incoming.update({f'assets/{p.name}': p for p in staged_assets.iterdir()
+                         if p.is_file() and is_practice_asset(p)})
 
-    # Mark the restore UNVERIFIED until someone proves they can open it.
-    # From this moment the data on disk is data nobody has vouched for:
-    # if the backup's password turns out to be lost, the login screen is
-    # a wall and — without this marker — the recovery routes are dead
-    # too, because a database now exists. The marker keeps the recovery
-    # door open (see auth's _recovery_gate_json) so the user can go back
-    # and restore a DIFFERENT backup, including the pre-restore safety
-    # backup. The first successful login deletes it, which is also what
-    # closes the door — so a running practice, which by definition has
-    # logged in since its last restore, is never exposed by it.
-    #
-    # Neither sibling has this yet: Daybook and MailRepo stop at warning
-    # before the restore. The warning is right but not sufficient in the
-    # disaster case, where there is no live key material to fingerprint
-    # against and the note can only say "the password of the day" —
-    # which the user may sincerely believe they know until they type it.
-    set_restore_unverified()
+    live = _live_items()
+    if not marker.get('complete_inventory'):
+        # Backups made before 2026-12-28 may be missing a logo or signature
+        # they should have held (they did miss some, until 2.0.5). Those
+        # still here are kept, except where the backup brings its own.
+        stems = {Path(n).stem for n in incoming if n.startswith('assets/')}
+        live = {n: p for n, p in live.items()
+                if not n.startswith('assets/') or n in incoming
+                or (Path(n).stem in ('logo', 'signature') and Path(n).stem in stems)}
+
+    previous = _previous_dir()
+    _remove(previous)
+    journal = {'state': 'replacing', 'had': sorted(live),
+               'replaces': sorted({*live, *incoming, 'attachments'})}
+    _atomic_write_text(_restore_journal(), json.dumps(journal))
+    try:
+        for name, path in live.items():
+            saved = previous / name
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(path, saved)
+
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        for name, source in incoming.items():
+            target = _live_path(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _copy_flushed(source, target)
+
+        # Attachments are mirrored, an empty set included: a backup made
+        # before the first attachment has no such folder in it.
+        staged_attachments = RESTORE_STAGING_DIR / 'attachments'
+        if staged_attachments.is_dir():
+            shutil.copytree(staged_attachments, ATTACHMENTS_DIR,
+                            copy_function=_copy_flushed)
+        elif 'attachments' in live:
+            ATTACHMENTS_DIR.mkdir(parents=True)
+
+        # Mark the restore UNVERIFIED until someone proves they can open it.
+        # From this moment the data on disk is data nobody has vouched for:
+        # if the backup's password turns out to be lost, the login screen is
+        # a wall and — without this marker — the recovery routes are dead
+        # too, because a database now exists. The marker keeps the recovery
+        # door open (see auth's _recovery_gate_json) so the user can go back
+        # and restore a DIFFERENT backup, including the pre-restore safety
+        # backup. The first successful login deletes it, which is also what
+        # closes the door — so a running practice, which by definition has
+        # logged in since its last restore, is never exposed by it.
+        set_restore_unverified()
+
+        _atomic_write_text(_restore_journal(),
+                           json.dumps({**journal, 'state': 'committed'}))
+    except BaseException as failure:
+        try:
+            _undo_restore(journal)
+            _restore_journal().unlink()
+            _remove(previous)
+        except Exception as e:
+            raise RestoreStuckError(
+                f"The restore failed ({failure}) and could not be undone: {e}") from e
+        raise
+
+    try:
+        _tidy_after_restore()
+    except OSError as e:
+        print(f"Warning: restore finished, but tidying up did not: {e}")
 
     return {
         'restored_at': datetime.now().isoformat(),
-        'restore_point': marker['restore_point_id'],
-        'original_date': marker['point_info']['created_at'],
+        'restore_point': marker.get('restore_point_id'),
+        'original_date': marker['point_info'].get('created_at') or '',
         # Carried from the point the user chose (Daybook's fix): the
         # login screen after the restart is the one place that can say
         # which password the restored practice wants — without it, a
@@ -1355,15 +1669,19 @@ def clear_restore_unverified():
         print(f"Warning: could not clear restore-unverified marker: {e}")
 
 
+@_serialized
 def cancel_restore():
     """Cancel a pending restore (remove staging folder)."""
+    _remove(_building_dir())
     if RESTORE_STAGING_DIR.exists():
+        # The marker first: with it gone nothing is pending, even if the
+        # rest cannot be removed.
+        (RESTORE_STAGING_DIR / '.restore_marker').unlink(missing_ok=True)
         shutil.rmtree(RESTORE_STAGING_DIR)
         return True
     return False
 
 
-@_serialized
 def _remove_backup_file(path):
     """Delete a backup zip, and only a backup zip. True if a file was removed.
 
@@ -1383,6 +1701,7 @@ def _remove_backup_file(path):
     return False
 
 
+@_serialized
 def delete_backup(backup_filename):
     """
     Delete a specific backup.
@@ -1461,6 +1780,10 @@ def delete_backup(backup_filename):
     
     # Remove from manifest
     manifest['backups'].remove(backup)
+    if backup['chain_id'] == manifest.get('current_chain_id'):
+        # The hashes describe the state this backup held. Compared with
+        # them, the next incremental would leave out what only it had.
+        manifest['last_full_hashes'] = {}
     save_manifest(manifest)
     
     return {
@@ -1526,65 +1849,78 @@ def cleanup_old_backups(retention, custom_location=None):
             else:
                 chains[chain_id]['incrementals'].append(backup)
     
+    listed = len(manifest['backups'])
+    try:
+        _prune_chains(manifest, chains, cutoff_date)
+        _prune_safety_backups(manifest, chains, safety_backups, cutoff_date)
+    finally:
+        # Even if a file could not be removed, the ones that were are gone
+        if len(manifest['backups']) != listed:
+            save_manifest(manifest)
+
+
+def _newest_usable_chain(chains):
+    """The id of the newest chain that restores to its end, or None. Every
+    byte is read: this decides what may be deleted."""
+    for chain_id in sorted((c for c in chains if chains[c]['full']),
+                           key=lambda c: chains[c]['full']['created_at'], reverse=True):
+        chain = chains[chain_id]
+        if not _chain_problems([chain['full'], *chain['incrementals']], thorough=True):
+            return chain_id
+    return None
+
+
+def _forget(manifest, backup):
+    _remove_backup_file(resolve_backup_dir(backup) / backup['filename'])
+    if backup in manifest['backups']:
+        manifest['backups'].remove(backup)
+
+
+def _prune_safety_backups(manifest, chains, safety_backups, cutoff_date):
+    expired = [b for b in safety_backups if b['created_at'] < cutoff_date]
+    # A safety backup is the way back from a restore, so none goes while a
+    # restore is waiting or has not been opened yet, nor unless there is an
+    # ordinary backup that works.
+    if (not expired or check_restore_pending() or restore_unverified()
+            or _newest_usable_chain(chains) is None):
+        return
+    for backup in expired:
+        _forget(manifest, backup)
+    print(f"Retention cleanup: Deleted {len(expired)} old safety backup(s)")
+
+
+def _prune_chains(manifest, chains, cutoff_date):
     # Sort chains by the full backup date (oldest first)
     sorted_chain_ids = sorted(chains.keys(), 
                               key=lambda cid: chains[cid]['full']['created_at'] if chains[cid]['full'] else '')
     
-    # Always keep the newest chain
-    if len(sorted_chain_ids) <= 1:
-        return  # Only one chain, keep it
-    
-    chains_to_delete = []
-    
-    # Check each chain except the newest
+    expired = []
     for chain_id in sorted_chain_ids[:-1]:
         chain = chains[chain_id]
         if not chain['full']:
             continue
-        
-        # Find the newest backup in this chain
-        all_in_chain = [chain['full']] + chain['incrementals']
-        newest_date = max(b['created_at'] for b in all_in_chain)
-        
-        # If the newest backup in the chain is older than retention, mark for deletion
-        if newest_date < cutoff_date:
-            chains_to_delete.append(chain_id)
-    
-    # Delete marked chains
-    for chain_id in chains_to_delete:
-        chain = chains[chain_id]
-        
-        # Delete all incrementals first
-        for incr in chain['incrementals']:
-            incr_path = resolve_backup_dir(incr) / incr['filename']
-            _remove_backup_file(incr_path)
-            if incr in manifest['backups']:
-                manifest['backups'].remove(incr)
+        # A chain goes only when the newest backup in it is past retention
+        if max(b['created_at'] for b in [chain['full'], *chain['incrementals']]) < cutoff_date:
+            expired.append(chain_id)
+    if not expired:
+        return
 
-        # Delete the full backup
-        if chain['full']:
-            full_path = resolve_backup_dir(chain['full']) / chain['full']['filename']
-            _remove_backup_file(full_path)
-            if chain['full'] in manifest['backups']:
-                manifest['backups'].remove(chain['full'])
-    
-    if chains_to_delete:
-        save_manifest(manifest)
-        print(f"Retention cleanup: Deleted {len(chains_to_delete)} old backup chain(s)")
-    
-    # Clean up old safety backups
-    safety_deleted = 0
-    for backup in safety_backups:
-        if backup['created_at'] < cutoff_date:
-            backup_path = resolve_backup_dir(backup) / backup['filename']
-            _remove_backup_file(backup_path)
-            if backup in manifest['backups']:
-                manifest['backups'].remove(backup)
-            safety_deleted += 1
-    
-    if safety_deleted:
-        save_manifest(manifest)
-        print(f"Retention cleanup: Deleted {safety_deleted} old safety backup(s)")
+    # ... and only when a newer chain is known to work. "Newest" alone was
+    # not enough: a newest chain whose full backup had gone missing let the
+    # last good one be deleted.
+    keep_from = _newest_usable_chain(chains)
+    if keep_from is None:
+        print("Retention cleanup: no newer backup could be verified, "
+              "so nothing was deleted")
+        return
+    kept_at = sorted_chain_ids.index(keep_from)
+    expired = [c for c in expired if sorted_chain_ids.index(c) < kept_at]
+
+    for chain_id in expired:
+        for backup in [*chains[chain_id]['incrementals'], chains[chain_id]['full']]:
+            _forget(manifest, backup)
+    if expired:
+        print(f"Retention cleanup: Deleted {len(expired)} old backup chain(s)")
 
 
 def prune_after_backup(retention, location=None):
@@ -1715,6 +2051,13 @@ def run_post_backup_command(command, timeout=300):
     return None
 
 
+def _command_failure_message(failure):
+    return (f"The backup was made, but the post-backup command failed "
+            f"({failure}). It will be tried again at the end of your "
+            f"next session")
+
+
+@_serialized
 def record_post_backup_failure(failure):
     """Remember that the backup was made but the post-backup command failed.
 
@@ -1724,21 +2067,96 @@ def record_post_backup_failure(failure):
     still owed.
     """
     manifest = load_manifest()
+    manifest['post_backup_pending'] = True
     manifest['last_backup_error'] = {
-        'message': (f"The backup was made, but the post-backup command failed "
-                    f"({failure}). It will be tried again at the end of your "
-                    f"next session"),
+        'message': _command_failure_message(failure),
         'at': datetime.now().isoformat(),
         'post_command': True}
+    save_manifest(manifest)
+
+
+@_serialized
+def set_post_backup_pending(pending):
+    """Note that the post-backup command is owed, or no longer is. Kept
+    apart from the warning text, which other failures replace."""
+    manifest = load_manifest()
+    if bool(manifest.get('post_backup_pending')) != pending:
+        manifest['post_backup_pending'] = pending
+        save_manifest(manifest)
+
+
+def follow_up_backup(result, retention='forever', command='', location=None,
+                     checked=True):
+    """Everything that comes after a backup, the same for Back Up Now and
+    the automatic backup (docs/Backup_Rules.md, section B).
+
+    `result` is what create_backup returned: None when there was nothing
+    new, in which case only a command still owed from last time is run.
+    `checked` is False when no backup was due, so an earlier warning about
+    one still stands.
+    Never raises, and no step stops the next. Returns the problems as
+    {'prune': text or None, 'command': text or None, 'command_ran': bool};
+    they are also kept for the next login.
+    """
+    def guarded(what, step, *args):
+        try:
+            return step(*args)
+        except Exception as e:
+            print(f"Warning: {what}: {e}")
+            return None
+
+    pruning = prune_after_backup(retention, location) if result else None
+
+    owed = post_backup_retry_pending()
+    failure = None
+    ran = bool(command and (result or owed))
+    if ran:
+        # Owed until it has succeeded, so quitting halfway is not forgotten
+        guarded('could not note the post-backup command', set_post_backup_pending, True)
+        failure = guarded('post-backup command', run_post_backup_command, command)
+        if not failure:
+            guarded('could not clear the post-backup note', set_post_backup_pending, False)
+    elif owed and not command:
+        guarded('could not clear the post-backup note', set_post_backup_pending, False)
+
+    messages = []
+    if pruning:
+        messages.append(f"The backup was made, but old backups could not be "
+                        f"pruned: {pruning}")
+    if failure:
+        messages.append(_command_failure_message(failure))
+    guarded('could not record what happened after the backup',
+            _record_follow_up, checked, messages, bool(failure))
+    return {'prune': pruning, 'command': failure, 'command_ran': ran}
+
+
+@_serialized
+def _record_follow_up(checked, messages, command_failed):
+    manifest = load_manifest()
+    error = manifest.get('last_backup_error')
+    if messages:
+        manifest['last_backup_error'] = {
+            'message': '. '.join(messages), 'at': datetime.now().isoformat(),
+            'post_command': command_failed, 'after_backup': True}
+    elif not error:
+        return
+    elif checked or error.get('post_command'):
+        manifest['last_backup_error'] = None
+    else:
+        return
     save_manifest(manifest)
 
 
 def post_backup_retry_pending():
     """True when the last post-backup command failed and has not since succeeded."""
     try:
-        error = load_manifest().get('last_backup_error')
+        manifest = load_manifest()
     except Exception:
         return False
+    if 'post_backup_pending' in manifest:
+        return bool(manifest['post_backup_pending'])
+    # Written by 2.0.5 and earlier builds of main
+    error = manifest.get('last_backup_error')
     return bool(error and error.get('post_command'))
 
 
@@ -1759,7 +2177,7 @@ def get_backup_error():
     if not error:
         return None
     when = (error.get('at') or '')[:16].replace('T', ' at ')
-    if error.get('post_command'):
+    if error.get('post_command') or error.get('after_backup'):
         return f"{error.get('message')} ({when})"
     return f"{error.get('message')} (automatic backup of {when})"
 
@@ -1979,6 +2397,7 @@ def reconstruct_manifest_entries(folder):
     """
     folder = Path(folder)
     entries = []
+    full_chains = {}
 
     try:
         names = [p.name for p in folder.iterdir() if p.is_file()]
@@ -2012,6 +2431,11 @@ def reconstruct_manifest_entries(folder):
     current_chain = None
 
     for created, _suffix, name, backup_type in parsed:
+        # Backups from 2026-12-28 on say which chain they belong to and
+        # which backup they follow; for older ones the dates are all there is.
+        said = read_backup_metadata(folder / name) if backup_type != 'pre_restore' else {}
+        previous = said.get('previous')
+
         if backup_type == 'pre_restore':
             # EdgeCase's own manifests give every safety backup the
             # literal chain_id 'pre_restore' (see create_pre_restore_backup),
@@ -2019,8 +2443,14 @@ def reconstruct_manifest_entries(folder):
             # exactly that value. Reconstruction must match the writer.
             chain_id = 'pre_restore'
         elif backup_type == 'full':
-            current_chain = created.strftime('%Y%m%d_%H%M%S')
+            current_chain = str(said.get('chain_id')
+                                or created.strftime('%Y%m%d_%H%M%S'))
             chain_id = current_chain
+            full_chains[current_chain] = name
+        elif said.get('chain_id'):
+            chain_id = str(said['chain_id'])
+            if chain_id not in full_chains:
+                continue  # its full backup is not here
         else:
             if current_chain is None:
                 # Incremental with no preceding full: an orphan. Kept out
@@ -2044,6 +2474,8 @@ def reconstruct_manifest_entries(folder):
             'backup_dir': str(folder),
             'reconstructed': True,
         })
+        if isinstance(previous, str):
+            entries[-1]['previous'] = previous
 
     return entries
 

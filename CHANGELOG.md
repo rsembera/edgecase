@@ -1,5 +1,70 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 1: backup and restore
+
+An independent review by ChatGPT of the backup and restore code at
+`139a085` (`docs/Outside_Review_2026-12.md`): sixteen defects, six of them
+High, and one design disagreement. All were reproduced with the reviewer's
+own tests and all are fixed. The released 2.0.5 has them too.
+
+**Restoring**
+
+- **Changes are refused while a restore waits for the restart** (finding
+  1). Anything saved after "Restore prepared" was in neither the restored
+  practice nor the safety backup, so it vanished from every copy. From the
+  moment a restore is chosen until EdgeCase restarts or the restore is
+  cancelled, nothing can be saved; every page says so, and a refused form
+  shows the text that was typed (`web/restore_gate.py`). A save already
+  under way is waited for.
+- **A restore is all or nothing** (2). The live files are moved aside, not
+  deleted, until every restored file is in place, and a journal records
+  it. A failure is undone at once and a crash at the next start; the
+  restore stays prepared and is tried again, and the login page says so.
+  If it cannot be undone, EdgeCase stops and says where the files are.
+- **A backup with no database is never offered or restored** (4).
+- **Attachments, logo and signature match the backup exactly**, an empty
+  set included (8). Backups made before today may lack a logo they should
+  have held, so for those an existing logo is kept.
+- **Preparing a restore is complete or absent** (9): a full disk leaves no
+  partial copy, and a damaged marker no longer stops EdgeCase starting.
+- **Reset Database cancels a prepared restore first** (7), which used to
+  bring the old practice back.
+
+**Making backups**
+
+- **A chain is checked before it is added to** (3). With a file missing or
+  unreadable, the next backup is a full one.
+- **An unreadable attachments folder stops the backup** (5) instead of
+  being recorded as "these files were deleted".
+- **What is hashed is what was zipped** (6): the database is copied while
+  no other write can finish, and the zip and hashes are made from that.
+- **A folder stamped by another application is refused**, and a folder's
+  older backups stay in its catalogue after the local one is lost (10).
+- **Each chain has an id of its own** (15), and each backup names the one
+  it follows (D1), so a missing link is seen even without the manifest.
+  Older backups cannot say, and are still offered with the existing
+  warning that their order was worked out from their dates.
+
+**Afterwards**
+
+- **Old backups go only once a newer chain has been read through and
+  works** (3). Old safety backups are pruned even when there is just one
+  chain, but not while a restore is waiting or unopened (16).
+- **Back Up Now and the automatic backup share one follow-up step**
+  (`follow_up_backup`; 11, 13). A failed post-backup command is owed until
+  it succeeds, and is retried at the end of the next session whatever the
+  backup frequency. Two problems at once are both reported.
+- **Every manifest update is locked** (12), and **looking at a damaged
+  backup no longer deletes it** (14).
+
+Found while fixing these: deleting the newest backup left the next one
+comparing itself with the deleted one, so what only that backup held was in
+none. The next backup is now a full one. (No page offers this today.)
+
+Tests: `tests/test_outside_review_backup.py`, including a restore stopped
+dead at each file operation in turn. Existing pruning tests used three-byte
+stand-ins for backups and now use real zips.
+
 ### 2026-12-27 — EdgeCase checked against the twelve backup rules
 
 Every rule in `docs/Backup_Rules.md` was checked against EdgeCase's own

@@ -1,6 +1,8 @@
 # Rules every backup system must obey
 
-For EdgeCase, MailRepo, Hermanubis, Libram and Daybook. Written 2026-12-27.
+For EdgeCase, MailRepo, Hermanubis, Libram and Daybook. Written 2026-12-27; rules
+13 to 17 added 2026-12-28 from the outside review of EdgeCase, and not yet
+checked in the other four.
 
 These five apps share a backup design that was copied from one to the next
 and then changed in each. The code has drifted too far to share, so a fix
@@ -61,12 +63,32 @@ other lacks.
 
 ## C. The user is never left without a way back
 
-8. **Pruning always keeps the newest chain**, however old, and removes a
-   chain only when every backup in it is past the retention period.
+8. **Pruning always keeps the newest chain that works**, however old, and
+   removes a chain only when every backup in it is past the retention
+   period and a newer chain has just been read through and is complete.
+   *(EdgeCase kept the newest listed chain, usable or not, fixed
+   2026-12-28.)*
 9. **A restore takes a safety backup first**, and a backup that is refused
    leaves nothing staged and nothing pending.
 10. **A chain with a missing file is not offered past the gap.** Restoring
     around a missing link rebuilds a state that never existed.
+
+13. **A backup is added to a chain only if the whole chain is there.** A
+    missing or unreadable file means the next backup is a full one.
+    *(EdgeCase, fixed 2026-12-28.)*
+14. **Nothing can be saved between preparing a restore and finishing it.**
+    It would be in neither the restored data nor the safety backup.
+    *(EdgeCase, fixed 2026-12-28.)*
+15. **A restore is all or nothing.** The old files are kept until every new
+    one is in place, and a crash at any step can be undone.
+    *(EdgeCase, fixed 2026-12-28.)*
+16. **A file that cannot be read is not a deleted file.** If the list of
+    files cannot be completed, there is no backup, rather than one that
+    records deletions.
+    *(EdgeCase, fixed 2026-12-28.)*
+17. **The recorded hash is of the bytes in the zip**, never of the live file
+    read a second time.
+    *(EdgeCase, fixed 2026-12-28.)*
 
 ## D. Failures are seen
 

@@ -344,7 +344,7 @@ def recent_verified_backup(root=None):
     """The newest restore point that is complete, verifies, and is no older
     than MAX_BACKUP_AGE_HOURS — as {'filename', 'backup_dir', 'created_at'}
     — or None. Password-free; verification is zip-level (utils.backup
-    .verify_backup without a db handle), which is all that is possible
+    .check_backup_file without a db handle), which is all that is possible
     before login."""
     from utils import backup as backup_mod
     paths = mc._resolve_paths(root)
@@ -356,7 +356,7 @@ def recent_verified_backup(root=None):
             continue
         try:
             for f in point["files_needed"]:
-                backup_mod.verify_backup(f)
+                backup_mod.check_backup_file(f)
         except Exception:
             continue
         newest = point["files_needed"][-1]

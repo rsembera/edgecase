@@ -6,9 +6,10 @@ every backup is made — never pruned, so with any setting but "Forever" old
 backups piled up silently (456 files since March). The pruning itself also
 had no tests at all.
 
-The files here are empty stand-ins; only names, dates and the manifest
-matter to pruning.
+The files here are tiny but real zips: since 2026-12-28 pruning opens the
+newer chain before it deletes an older one.
 """
+import zipfile
 from datetime import datetime, timedelta
 
 import pytest
@@ -35,7 +36,8 @@ def _entry(install, kind, days_ago, chain=None, folder='cloud'):
     when = datetime.now() - timedelta(days=days_ago)
     prefix = {'full': 'full', 'incremental': 'incr', 'pre_restore': 'pre_restore'}[kind]
     name = f"{prefix}_{when:%Y-%m-%d_%H%M%S}_{days_ago}.zip"
-    (install / folder / name).write_bytes(b'zip')
+    with zipfile.ZipFile(install / folder / name, 'w') as zf:
+        zf.writestr('data/edgecase.db', 'db')
     entry = {'filename': name, 'type': kind, 'created_at': when.isoformat(),
              'backup_dir': str(install / folder), 'backup_size': 3,
              'original_size': 3, 'file_count': 1, 'deleted_count': 0}
