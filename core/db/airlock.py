@@ -44,9 +44,13 @@ class AirLockMixin:
         self.set_setting("airlock_keys", json.dumps(keys, sort_keys=True))
 
     def airlock_ensure_keypair(self) -> str:
-        """Active key id, generating the first keypair if there is none."""
+        """Active key id. Generates a keypair if there is none, or if the
+        active one is from before the hybrid envelope: new invitations always
+        go out under a hybrid key. The older key is retired, not deleted, so
+        links already sent under it still work."""
         active = self.get_setting("airlock_active_key_id", "")
-        if active and active in self._airlock_keys():
+        key = self._airlock_keys().get(active)
+        if key and airlock_crypto.is_hybrid(key["public"]):
             return active
         return self.airlock_rotate_keypair()
 

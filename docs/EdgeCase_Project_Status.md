@@ -12,8 +12,9 @@
 **Plan as of 2026-12-23 (Richard):** one last packaged release carrying
 everything on `main`, preceded by an outside review (ChatGPT, brief in
 `docs/Outside_Review_Brief.md`); after it, source-only, no more installers.
-The AirLock server is to be published as source too. No encryption changes
-in this release; the post-quantum envelope follows it. The step-by-step
+The AirLock server is to be published as source too. AirLock's post-quantum
+envelope is part of this release (changed 2026-12-28); how stored data is
+encrypted does not change. The step-by-step
 holiday workplan, with who does what, is the Claude project document
 `claude/Workplan_Holidays_2026-12.md` (EdgeCase PlayLab project).
 

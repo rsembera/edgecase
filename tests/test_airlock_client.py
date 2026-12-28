@@ -111,6 +111,20 @@ def test_http_errors(http, status, fragment):
         AirLockClient(url, "k").put_public_key("k1", "pub")
 
 
+def test_a_server_too_old_for_the_hybrid_key_is_named(monkeypatch):
+    """Its only answer is 400, which said nothing about what to do."""
+    def answer(status):
+        def request(self, *args):
+            raise AirLockConnectionError(f"The AirLock server returned an error ({status}).",
+                                            status)
+        monkeypatch.setattr(AirLockClient, "_request", request)
+        with pytest.raises(AirLockConnectionError) as e:
+            AirLockClient("http://127.0.0.1:1", "k").put_public_key("a", "b")
+        return str(e.value)
+    assert "server needs updating" in answer(400)
+    assert "returned an error (500)" in answer(500)
+
+
 def test_unreachable():
     with pytest.raises(AirLockConnectionError, match="Could not reach"):
         AirLockClient("http://127.0.0.1:9", "k", timeout=2).list_submissions()

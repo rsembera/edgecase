@@ -1,5 +1,25 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — AirLock forms get post-quantum encryption
+
+Built from `docs/AirLock_PQ_Plan.md`, with the matching change in the AirLock
+server. **Update the AirLock server before EdgeCase.**
+
+- **Intake and consent forms are encrypted to a hybrid key**, P-256 and
+  ML-KEM-768 together. Someone who copies an encrypted form today cannot
+  open it later by breaking P-256 with a quantum computer.
+- **Links already sent keep working.** They stay on the older key, which
+  EdgeCase keeps. The next invitation makes the new key by itself.
+- **An AirLock server that hasn't been updated is named as the problem.**
+  EdgeCase says the server needs updating and creates no invitation.
+- How EdgeCase encrypts its own database, attachments and backups does not
+  change; that was never at risk in this way.
+
+Tests: both kinds of key throughout `tests/test_airlock.py`; the form page's
+own code, a hundred fresh keys between the two ML-KEM libraries, and an old
+link beside a new one in Chromium in
+`tests/test_airlock_server_integration.py`.
+
 ### 2026-12-28 — Outside review, part 3: privacy
 
 Two defects (`docs/Outside_Review_2026-12.md`), both reproduced and fixed.

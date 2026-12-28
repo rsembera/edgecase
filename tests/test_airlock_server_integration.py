@@ -193,7 +193,7 @@ console.log(JSON.stringify({
 
 
 def _run_page_modules(tmp_path, **args):
-    for name in ("crypto.js", "consent.js"):
+    for name in ("crypto.js", "consent.js", "mlkem768.js"):
         (tmp_path / name).write_text((STATIC / name).read_text())
     script = tmp_path / "page.mjs"
     script.write_text(PAGE_CRYPTO_JS)
@@ -202,13 +202,23 @@ def _run_page_modules(tmp_path, **args):
     return json.loads(out.stdout)
 
 
+def _give_old_key(app_db):
+    """The state of a database from before the hybrid envelope."""
+    kid, pem, public = ac.generate_keypair(hybrid=False)
+    app_db.set_setting("airlock_keys", json.dumps({kid: {
+        "private_pem": pem, "public": public, "created_at": 1, "retired_at": None}}))
+    app_db.set_setting("airlock_active_key_id", kid)
+    return kid
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_page_crypto_module_is_opened_by_edgecase(app_db, tmp_path):
+@pytest.mark.parametrize("hybrid", [True, False], ids=["hybrid", "p256"])
+def test_page_crypto_module_is_opened_by_edgecase(app_db, tmp_path, hybrid):
     """Not a copy of the browser code: the page's own crypto.js file, run in
     Node's WebCrypto. Token hash and AAD bytes must equal this side's, and
     the envelope must open with the private key."""
-    kid = app_db.airlock_ensure_keypair()
-    _, public = app_db.airlock_public_key()
+    kid, pem, public = ac.generate_keypair(hybrid=hybrid)
+    app_db.airlock_private_keys = lambda: {kid: pem}
     token = ac.new_token()
     consent = "# Consent\n\nFirst line\nsecond line\n\n- Fees apply\n* 24h notice\n## Privacy\nKept."
     text = json.dumps(fx.consent_payload(consent_text=consent), ensure_ascii=False)
@@ -220,6 +230,7 @@ def test_page_crypto_module_is_opened_by_edgecase(app_db, tmp_path):
     assert base64.b64decode(out["aad"]) == aad
     plain = ac.decrypt_envelope(out["envelope"], app_db.airlock_private_keys(), aad)
     assert plain.decode() == text
+    assert json.loads(out["envelope"])["v"] == (2 if hybrid else 1)
     # wrong form in the AAD: refused
     with pytest.raises(ac.AirLockDecryptError):
         ac.decrypt_envelope(out["envelope"], app_db.airlock_private_keys(),
@@ -232,6 +243,51 @@ def test_page_crypto_module_is_opened_by_edgecase(app_db, tmp_path):
     pdf_blocks = [{"kind": kinds[p.style.name], "text": html.unescape(p.text)}
                   for p in _markdown_flowables(consent, styles)]
     assert out["blocks"] == pdf_blocks
+
+
+MANY_JS = r"""
+import { encryptEnvelope } from './crypto.js';
+import { ml_kem768 } from './mlkem768.js';
+const keys = JSON.parse(process.argv[2]);
+const out = [];
+for (const [kid, pub] of keys) {
+  out.push(await encryptEnvelope('form ' + kid, pub, kid, new TextEncoder().encode('aad')));
+}
+const refused = [];
+for (const make of [(b) => { b[66] = 255; b[67] = 255; }, (b) => { b.fill(255, 65); }]) {
+  const raw = new Uint8Array(Buffer.from(keys[0][1], 'base64url'));
+  make(raw);
+  try {
+    await encryptEnvelope('x', Buffer.from(raw).toString('base64url'), 'k', new Uint8Array(1));
+    refused.push(false);
+  } catch (_e) { refused.push(true); }
+}
+// and the other direction: a key made by the browser library
+const seed = new Uint8Array(64).fill(7);
+console.log(JSON.stringify({ out, refused,
+  pub: Buffer.from(ml_kem768.keygen(seed).publicKey).toString('hex') }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_two_mlkem_libraries_agree(tmp_path):
+    """The page's ML-KEM (noble) and this side's (cryptography) are separate
+    implementations. A hundred fresh keys, a key pair from the same seed, and
+    a damaged public key refused by the page."""
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    for name in ("crypto.js", "mlkem768.js"):
+        (tmp_path / name).write_text((STATIC / name).read_text())
+    script = tmp_path / "many.mjs"
+    script.write_text(MANY_JS)
+    keys = [ac.generate_keypair() for _ in range(100)]
+    result = json.loads(subprocess.run(
+        ["node", str(script), json.dumps([[kid, public] for kid, _, public in keys])],
+        capture_output=True, text=True, timeout=60, check=True).stdout)
+    for (kid, pem, _), envelope in zip(keys, result["out"], strict=True):
+        assert ac.decrypt_envelope(envelope, {kid: pem}, b"aad") == b"form " + kid.encode()
+    assert result["refused"] == [True, True]
+    same = mlkem.MLKEM768PrivateKey.from_seed_bytes(b"\x07" * 64)
+    assert same.public_key().public_bytes_raw().hex() == result["pub"]
 
 
 def test_page_validation_matches_import_rules():
@@ -432,6 +488,55 @@ def test_browser_fills_both_forms_and_edgecase_imports(client, app_db, airlock, 
     assert profile["text_number"] == "cell"
     assert "Trouble sleeping." in profile["additional_info"]
     assert airlock["store"].submissions() == []
+
+
+def _versions(airlock):
+    return [json.loads(s["envelope"])["v"] for s in airlock["store"].submissions()]
+
+
+def test_browser_a_link_from_before_the_hybrid_key_still_works(client, app_db, airlock,
+                                                               browser):
+    """A link sent before the update is filled in after it, next to a new
+    one. Each gets its own kind of encryption and both are imported."""
+    _configure(app_db, airlock)
+    old_kid = _give_old_key(app_db)
+    keep = app_db.airlock_ensure_keypair
+    app_db.airlock_ensure_keypair = lambda: old_kid          # EdgeCase before the update
+    old = _issue(client, app_db, file_number="OLD", forms="intake")
+    app_db.airlock_ensure_keypair = keep
+    new = _issue(client, app_db, file_number="NEW", forms="intake")
+    assert old["key_id"] == old_kid != new["key_id"]
+
+    def fill(inv):
+        page = _page(browser)
+        _unlock(page, airlock, inv)
+        page.wait_for_selector("#intake-form")
+        _fill_adult(page)
+        page.check("#agreed")
+        page.fill("#typed_name", "Ada Lovelace")
+        page.click("button:has-text('Send intake form')")
+        page.wait_for_selector("h2:has-text('Thank you')")
+        assert page.problems == []
+
+    fill(old)
+    assert _versions(airlock) == [1]
+    fill(new)
+    assert sorted(_versions(airlock)) == [1, 2]
+    for inv in (old, new):
+        _import(client, app_db, inv)
+        assert app_db.get_client(inv["client_id"])["first_name"] == "Ada"
+
+
+def test_browser_that_cannot_load_the_encryption_says_so_first(client, app_db, airlock,
+                                                                browser):
+    """Before the PIN, not after the whole form has been typed."""
+    _configure(app_db, airlock)
+    inv = _issue(client, app_db)
+    page = _page(browser)
+    page.route("**/static/mlkem768.js", lambda route: route.abort())
+    page.goto(f"{airlock['public']}/i#{inv['token']}")
+    page.wait_for_selector("h2:has-text('Please reload this page')")
+    assert page.locator("#pin").count() == 0
 
 
 def test_browser_minor_intake_with_two_guardians(client, app_db, airlock, browser):

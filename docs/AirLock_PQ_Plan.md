@@ -1,6 +1,26 @@
 # AirLock Post-Quantum Plan
 
-**Status:** planned, not built (2026-12-03). Not urgent.
+**Status:** built 2026-12-28 (steps 2 to 6 and 8). Left: the Linux check in
+step 1, and step 7 on real phones and browsers once the server is updated.
+
+**Where the build differs from the plan below:**
+
+- The server checks the shape of every envelope as well as the public key;
+  the plan mentioned only the key. It now accepts version 2, with a `kem` of
+  exactly 1088 bytes, and only for a hybrid key.
+- The key settles the version on all three sides. A hybrid key never opens a
+  version 1 envelope, so the ML-KEM half cannot be stripped off.
+- No manual rotation. EdgeCase makes a hybrid key the first time it needs an
+  active key and finds an older one; the older key is kept.
+- noble-post-quantum no longer publishes a standalone file, so ours is built
+  from its npm package at a pinned version (0.8.1) with registry signatures
+  checked (`tools/build_mlkem.sh` in the AirLock repository). The file's
+  SHA-256 is held by a test.
+- The page loads that file before asking for the PIN, so a browser that
+  cannot run it says so before anything is typed.
+- Retired keys are never deleted today (`airlock_prune_retired_keys` is not
+  called anywhere). That is safe, and stays so: as written it would drop the
+  key of an expired link whose forms are still waiting on the server.
 
 ## Why
 

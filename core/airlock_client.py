@@ -43,7 +43,12 @@ def valid_admin_key(key: str) -> bool:
 
 class AirLockConnectionError(Exception):
     """The server could not be reached or refused the request. The message
-    is safe to show to the practitioner."""
+    is safe to show to the practitioner. status: the HTTP status, if the
+    server answered."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def validate_base_url(url: str, label: str) -> str:
@@ -86,7 +91,7 @@ class AirLockClient:
                 raise AirLockConnectionError(
                     "The AirLock server refused the admin key.") from None
             raise AirLockConnectionError(
-                f"The AirLock server returned an error ({e.code}).") from None
+                f"The AirLock server returned an error ({e.code}).", e.code) from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise AirLockConnectionError(
                 "Could not reach the AirLock server.") from None
@@ -103,8 +108,15 @@ class AirLockClient:
     # -- admin API ---------------------------------------------------------
 
     def put_public_key(self, key_id, public_key):
-        self._request("PUT", "/admin/public-key",
-                      {"key_id": key_id, "public_key": public_key})
+        try:
+            self._request("PUT", "/admin/public-key",
+                          {"key_id": key_id, "public_key": public_key})
+        except AirLockConnectionError as e:
+            if e.status == 400:       # it only knows the older, shorter keys
+                raise AirLockConnectionError(
+                    "Your AirLock server needs updating: it doesn't support EdgeCase's "
+                    "newer encryption yet.", 400) from None
+            raise
 
     def put_config(self, bundle):
         """Branding, field settings, questions and consent text (see

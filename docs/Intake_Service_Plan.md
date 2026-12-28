@@ -106,6 +106,10 @@ answers".
 
 ## Crypto
 
+- **Since 2026-12-28 the scheme is a hybrid with ML-KEM-768**
+  (`docs/AirLock_PQ_Plan.md`, exact formula in `core/airlock_crypto.py`), which
+  adds one vendored JavaScript file to the page. The next point is the
+  original scheme, still used by links issued before then.
 - **Scheme:** ECDH P-256 → HKDF-SHA256 → AES-256-GCM, one ephemeral key per
   submission (ECIES-style). Browser side is WebCrypto only: no JavaScript
   library, nothing loaded from a CDN. Python side is `cryptography`, already

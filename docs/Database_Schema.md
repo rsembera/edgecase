@@ -601,7 +601,8 @@ CREATE TABLE intake_invitations (
 before the client row (the foreign key would otherwise block disposal).
 
 **AirLock keypairs** are not a table: they live in `settings` as
-`airlock_keys` (JSON, private keys as PEM, inside SQLCipher) and
+`airlock_keys` (JSON, private keys as PEM, inside SQLCipher: a P-256 block and,
+since 2026-12-28, an ML-KEM-768 block after it) and
 `airlock_active_key_id`.
 
 ---

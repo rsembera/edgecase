@@ -1979,3 +1979,26 @@ for reading (Richard's decision). Redaction still removes everything.
 **Also decided (Richard).** A consultation costs what its form shows, which
 Settings fills in, including $0. A file number that has belonged to one
 client is never given to another.
+
+---
+
+## 2026-12-28 — AirLock forms are encrypted to a hybrid key
+
+**Problem.** Intake forms were encrypted to a P-256 key. A future quantum
+computer breaks P-256, so a copy taken today could be read years from now,
+and intake answers stay sensitive for decades.
+
+**Decision.** P-256 and ML-KEM-768 together, both feeding one key: a form is
+private as long as either holds. ML-KEM alone was rejected because it is
+young; P-256 stays as the half with a long record. We combine the two secrets
+ourselves, in a few lines that are identical in Python and JavaScript, and
+bind both ciphertexts and both public keys into the derivation. Details and
+the differences from the plan: `docs/AirLock_PQ_Plan.md`.
+
+**Cost.** The form page now carries one third-party file (44 KB), where it
+used to have none. Accepted because browsers do not offer ML-KEM reliably yet.
+It is built from a pinned, signature-checked version, its checksum is tested,
+and it is served by the practitioner's own server like the rest of the page.
+
+**Order.** The server is updated first. It accepts both kinds of key, so
+links already sent keep working. EdgeCase makes its hybrid key by itself.

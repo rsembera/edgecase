@@ -2,13 +2,11 @@
 
 docs/Intake_Service_Plan.md. The property everything rests on is that a
 submission can only be opened with EdgeCase's private key and only under the
-invitation, form and versions it was encrypted for. The WebCrypto test proves
-the browser will produce envelopes this side can open; it runs whenever node
-is installed and is skipped otherwise.
+invitation, form and versions it was encrypted for. Every property is checked
+under both kinds of key: the hybrid ones in use, and the P-256 ones that links
+issued before 2026-12-28 may still carry.
 """
 import json
-import shutil
-import subprocess
 import time
 
 import pytest
@@ -19,10 +17,14 @@ AAD = ac.build_aad("a" * 64, "intake", "cfg-1", "consent-1")
 PAYLOAD = json.dumps({"first_name": "Ada", "last_name": "Lovelace"}).encode()
 
 
+@pytest.fixture(params=[True, False], ids=["hybrid", "p256"])
+def keypair(request):
+    return ac.generate_keypair(hybrid=request.param)
+
+
 @pytest.fixture
-def keypair():
-    kid, pem, public = ac.generate_keypair()
-    return kid, pem, public
+def hybrid():
+    return ac.generate_keypair()
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +41,8 @@ def test_envelope_carries_no_plaintext(keypair):
     kid, pem, public = keypair
     env = ac.encrypt_for_testing(PAYLOAD, public, kid, AAD)
     assert b"Lovelace" not in env.encode()
-    assert set(json.loads(env)) == {"v", "kid", "epk", "iv", "ct"}
+    names = {"v", "kid", "epk", "iv", "ct"}
+    assert set(json.loads(env)) == (names | {"kem"} if ac.is_hybrid(public) else names)
 
 
 @pytest.mark.parametrize("field", [0, 1, 2, 3])
@@ -94,6 +97,8 @@ def test_tampering_fails(keypair, field):
     "not json",
     "[]",
     json.dumps({"v": 2}),
+    json.dumps({"v": 3, "kid": "k"}),
+    json.dumps({"v": 2, "kid": "k"}),
     json.dumps({"v": 1, "kid": "k"}),
     json.dumps({"v": 1, "kid": "k", "epk": "!!!", "iv": "AAAA", "ct": "AAAA"}),
     json.dumps({"v": 1, "kid": "k", "epk": ac.b64u_encode(b"\x04" + b"\x00" * 64),
@@ -112,13 +117,77 @@ def test_malformed_envelopes_raise_the_one_error(keypair, bad):
 
 
 @pytest.mark.parametrize("version", [True, 1.0, "1"])
-def test_envelope_version_must_be_the_integer_one(keypair, version):
+def test_envelope_version_must_be_an_integer(version):
     """True == 1 and 1.0 == 1 in Python; neither is version 1."""
-    kid, pem, public = keypair
+    kid, pem, public = ac.generate_keypair(hybrid=False)
     env = json.loads(ac.encrypt_for_testing(PAYLOAD, public, kid, AAD))
     env["v"] = version
     with pytest.raises(ac.AirLockDecryptError):
         ac.decrypt_envelope(json.dumps(env), {kid: pem}, AAD)
+
+
+# --- the hybrid: both halves count -------------------------------------------
+
+def _pem_blocks(pem):
+    end = "-----END PRIVATE KEY-----\n"
+    return [b + end for b in pem.split(end) if b]
+
+
+def test_a_hybrid_key_holds_both_halves(hybrid):
+    _, pem, public = hybrid
+    assert len(_pem_blocks(pem)) == 2
+    assert len(ac.b64u_decode(public)) == 65 + 1184
+    assert ac.public_from_private_pem(pem) == public
+
+
+@pytest.mark.parametrize("half", [0, 1], ids=["p256", "mlkem"])
+def test_one_right_half_is_not_enough(hybrid, half):
+    """Someone who has broken one of the two still cannot open the form."""
+    kid, pem, public = hybrid
+    env = ac.encrypt_for_testing(PAYLOAD, public, kid, AAD)
+    mine, theirs = _pem_blocks(pem), _pem_blocks(ac.generate_keypair()[1])
+    mine[1 - half] = theirs[1 - half]
+    with pytest.raises(ac.AirLockDecryptError):
+        ac.decrypt_envelope(env, {kid: "".join(mine)}, AAD)
+
+
+def test_an_altered_kem_ciphertext_is_refused(hybrid):
+    """ML-KEM itself never says no: it answers with an unrelated secret."""
+    kid, pem, public = hybrid
+    env = json.loads(ac.encrypt_for_testing(PAYLOAD, public, kid, AAD))
+    raw = bytearray(ac.b64u_decode(env["kem"]))
+    raw[0] ^= 1
+    for bad in (ac.b64u_encode(bytes(raw)), ac.b64u_encode(bytes(raw)[:-1]), "", None, 5):
+        with pytest.raises(ac.AirLockDecryptError):
+            ac.decrypt_envelope({**env, "kem": bad}, {kid: pem}, AAD)
+
+
+def test_the_kem_half_cannot_be_stripped(hybrid):
+    """A version 1 envelope made to the P-256 half of a hybrid key (what a
+    tampering server would want the page to send) is not accepted, nor a
+    version 2 one under a P-256 key."""
+    kid, pem, public = hybrid
+    point = ac.b64u_encode(ac.b64u_decode(public)[:65])
+    v1 = ac.encrypt_for_testing(PAYLOAD, point, kid, AAD)
+    assert json.loads(v1)["v"] == 1
+    with pytest.raises(ac.AirLockDecryptError, match="version"):
+        ac.decrypt_envelope(v1, {kid: pem}, AAD)
+    v2 = ac.encrypt_for_testing(PAYLOAD, public, kid, AAD)
+    with pytest.raises(ac.AirLockDecryptError, match="version"):
+        ac.decrypt_envelope(v2, {kid: _pem_blocks(pem)[0]}, AAD)
+
+
+def test_the_key_derivation_is_what_the_plan_says(hybrid):
+    """Worked out here from the published formula with the standard library
+    alone, so a change to the code that both halves share still shows."""
+    import hashlib
+    import hmac
+    ss_ec, ss_pq, epk, kem, both = (bytes([n]) * size for n, size in
+                                    ((1, 32), (2, 32), (3, 65), (4, 1088), (5, 1249)))
+    salt = hashlib.sha256(epk + kem + both).digest()
+    prk = hmac.new(salt, ss_ec + ss_pq, hashlib.sha256).digest()
+    okm = hmac.new(prk, b"AirLock v2 k1" + b"\x01", hashlib.sha256).digest()
+    assert ac._derive_key(ss_ec, epk, "k1", ss_pq, kem, both) == okm
 
 
 def test_aad_rejects_newlines():
@@ -133,51 +202,6 @@ def test_tokens_and_pins():
     assert ac.token_hash("abc") == ac.token_hash("abc") != ac.token_hash("abd")
     pins = [ac.new_pin() for _ in range(200)]
     assert all(len(p) == 6 and p.isdigit() for p in pins)
-
-
-WEBCRYPTO_JS = r"""
-const {subtle} = globalThis.crypto;
-const b64u = b => Buffer.from(b).toString('base64url');
-const unb64u = s => new Uint8Array(Buffer.from(s, 'base64url'));
-let input = '';
-process.stdin.on('data', d => input += d);
-process.stdin.on('end', async () => {
-  const {pub, kid, aad, plaintext} = JSON.parse(input);
-  const recipient = await subtle.importKey('raw', unb64u(pub),
-      {name: 'ECDH', namedCurve: 'P-256'}, false, []);
-  const eph = await subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'},
-      true, ['deriveBits']);
-  const epk = new Uint8Array(await subtle.exportKey('raw', eph.publicKey));
-  const shared = await subtle.deriveBits({name: 'ECDH', public: recipient},
-      eph.privateKey, 256);
-  const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
-  const info = new TextEncoder().encode('AirLock v1 ' + kid);
-  const key = await subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: epk, info},
-      ikm, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const ct = await subtle.encrypt({name: 'AES-GCM', iv, additionalData: unb64u(aad)},
-      key, new TextEncoder().encode(plaintext));
-  process.stdout.write(JSON.stringify({v: 1, kid, epk: b64u(epk), iv: b64u(iv),
-      ct: b64u(new Uint8Array(ct))}));
-});
-"""
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_webcrypto_envelope_opens_here(keypair, tmp_path):
-    """The browser half, written the way the AirLock page will write it, in a
-    real WebCrypto implementation. If this passes, the two sides agree on
-    ECDH output, HKDF parameters, AAD bytes and envelope encoding."""
-    kid, pem, public = keypair
-    script = tmp_path / "encrypt.js"
-    script.write_text(WEBCRYPTO_JS)
-    text = "Ada Lovelace — intake ✓"
-    out = subprocess.run(
-        ["node", str(script)],
-        input=json.dumps({"pub": public, "kid": kid,
-                          "aad": ac.b64u_encode(AAD), "plaintext": text}),
-        capture_output=True, text=True, timeout=30, check=True)
-    assert ac.decrypt_envelope(out.stdout, {kid: pem}, AAD).decode() == text
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +235,26 @@ def test_rotation_keeps_old_key_for_open_invitations(app_db):
     app_db.revoke_intake_invitation(old["id"])
     assert app_db.airlock_prune_retired_keys() == [old_kid]
     assert set(app_db.airlock_private_keys()) == {new_kid}
+
+
+def _give_old_key(app_db):
+    """The state of a database from before the hybrid envelope."""
+    kid, pem, public = ac.generate_keypair(hybrid=False)
+    app_db.set_setting("airlock_keys", json.dumps({kid: {
+        "private_pem": pem, "public": public, "created_at": 1, "retired_at": None}}))
+    app_db.set_setting("airlock_active_key_id", kid)
+    return kid, public
+
+
+def test_a_key_from_before_the_hybrid_is_replaced_but_kept(app_db):
+    old_kid, old_public = _give_old_key(app_db)
+    env = ac.encrypt_for_testing(PAYLOAD, old_public, old_kid, AAD)
+
+    inv = app_db.create_intake_invitation("New link")
+    kid, public = app_db.airlock_public_key()
+    assert inv["key_id"] == kid != old_kid and ac.is_hybrid(public)
+    assert app_db.airlock_ensure_keypair() == kid                       # once only
+    assert ac.decrypt_envelope(env, app_db.airlock_private_keys(), AAD) == PAYLOAD
 
 
 def test_expired_invitation_does_not_pin_a_retired_key(app_db):
