@@ -1,5 +1,16 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-27 — Rules every backup system must obey
+
+Docs only. `docs/Backup_Rules.md`: twelve rules for the backup systems of
+EdgeCase, MailRepo, Hermanubis, Libram and Daybook, drawn from this
+month's faults (pruning that one path skipped, a post-backup failure
+reported as completed, a backup's file list deleting outside the restore,
+and a manifest adopted unchecked in Libram, fixed there the same day). The
+five apps' backup code has drifted too far to share as a library; the
+decision for now is to check the same rule in all five whenever one is
+fixed.
+
 ### 2026-12-27 — Security: a backup's file list could delete files outside the restore
 
 **Restoring from an altered backup could delete any file the user can
