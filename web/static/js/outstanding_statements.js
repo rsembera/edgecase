@@ -999,8 +999,8 @@ function toggleWriteOffNote() {
     
     switch (reason) {
         case 'uncollectible':
-            hint.textContent = 'This will create a "Bad Debt" expense entry in the Ledger.';
-            hint.style.color = '#B45309';
+            hint.textContent = 'No ledger entry will be created. The unpaid amount was never counted as income.';
+            hint.style.color = '#718096';
             break;
         case 'billing_error':
             hint.textContent = 'The entries can be corrected and billed again. ' +

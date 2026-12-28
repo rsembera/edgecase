@@ -1,10 +1,18 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Uncollectible write-offs no longer book a Bad Debt expense
+
+- EdgeCase counts income when a client pays, so an unpaid fee was never in it.
+  The expense took the same money off a second time and made net income too
+  low. The write-off, its reason and the note in the client's file stay.
+- **Expenses already booked are left alone.** Look for "Bad Debt" in the
+  ledger before using a report for taxes.
+
 ### 2026-12-28 — Outside review, part 4: billing (first pass, by Gemini)
 
 Read, not run, by Gemini: ten claims. Each was tried here before anything
 changed. Six are defects and are fixed, two cannot happen through the forms,
-one was wrong, and one (Bad Debt) is Richard's to decide. The table is in
+one was wrong, and one (Bad Debt) was Richard's to decide; see above. The table is in
 `docs/Outside_Review_2026-12.md`.
 
 - **Writing a statement off as a billing error no longer loses what was paid

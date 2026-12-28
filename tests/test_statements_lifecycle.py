@@ -180,7 +180,7 @@ def test_write_off_waived_marks_portion_written_off(client, app_db):
     assert after["write_off_reason"] == "waived"
 
 
-def test_write_off_uncollectible_records_bad_debt_expense(client, app_db):
+def test_write_off_uncollectible_books_no_expense(client, app_db):
     cid = _make_client(app_db)
     _add_locked_session(app_db, cid)
     _generate(client, cid)
@@ -194,8 +194,13 @@ def test_write_off_uncollectible_records_bad_debt_expense(client, app_db):
     assert resp.get_json()["success"] is True
 
     assert _portions(app_db, cid)[0]["status"] == "written_off"
-    # Uncollectible write-off books a Bad Debt expense (statements -> ledger).
-    assert _count_class(app_db, "expense") == 1
+    # The unpaid fee was never booked as income, so there is nothing to deduct.
+    assert _count_class(app_db, "expense") == 0
+    # The client's file still says it was written off.
+    assert app_db.connect().execute(
+        "SELECT COUNT(*) FROM entries WHERE client_id = ? AND class = 'communication' "
+        "AND description = 'Statement Written Off - Uncollectible'", (cid,)
+    ).fetchone()[0] == 1
 
 
 def test_write_off_billing_error_unlinks_entry_for_rebilling(client, app_db):

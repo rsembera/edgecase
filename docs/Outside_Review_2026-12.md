@@ -644,4 +644,4 @@ delivered.
 | 7 | Several part payments can miss the statement's tax by a cent | **Real, fixed** |
 | 8 | A session with a total and no base price is recorded as all tax | **Cannot happen through the forms:** the base is filled in from the total |
 | 9 | Writing off as a billing error strands a part payment or applied credit, and the client is charged twice | **Real, fixed.** The most serious |
-| 10 | Writing off as uncollectible books a Bad Debt expense for income that was never booked | **Real.** Waiting on Richard, since it changes reported figures |
+| 10 | Writing off as uncollectible books a Bad Debt expense for income that was never booked | **Real, fixed.** Richard decided: nothing is booked. Old entries are left alone |

@@ -52,10 +52,9 @@ def test_a_portion_can_only_be_written_off_once(client, app_db):
     assert _write_off(client, pid, 'uncollectible').status_code == 200
     assert _write_off(client, pid, 'uncollectible').status_code == 409
 
-    count, total = app_db.connect().execute(
-        "SELECT COUNT(*), SUM(total_amount) FROM entries WHERE class = 'expense'"
-    ).fetchone()
-    assert (count, total) == (1, 100.0)
+    assert app_db.connect().execute(
+        "SELECT COUNT(*) FROM entries WHERE class = 'communication' "
+        "AND description LIKE 'Statement Written Off%'").fetchone()[0] == 1
 
 
 def test_a_paid_portion_cannot_be_written_off(client, app_db):

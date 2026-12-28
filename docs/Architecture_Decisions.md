@@ -2021,3 +2021,13 @@ next one works out its own.
 **Tax in a payment** is counted from what the statement has been paid so far
 (`allocation_tax`), so the last payment takes up the odd cent. A difference of
 more than five cents is taken for an old record and left alone.
+
+---
+
+## 2026-12-28 — A write-off never touches the ledger
+
+The ledger is on a cash basis: a fee becomes income when it is paid. Writing
+off an unpaid statement therefore changes neither income nor expenses.
+"Uncollectible" used to book a Bad Debt expense, which deducted money that had
+never been counted. Expenses booked that way before this date are not removed
+automatically, because they are ledger records the user may have reported.

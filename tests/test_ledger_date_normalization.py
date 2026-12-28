@@ -144,20 +144,6 @@ def test_payment_with_no_date_is_stored_at_midnight(client, app_db):
     assert _ledger_date(app_db, entry_id) == _today_midnight()
 
 
-def test_write_off_expense_is_stored_at_midnight(client, app_db):
-    cid = _make_client(app_db, file_number="LD-002")
-    stmt = _make_statement(app_db, cid, 150.0)
-    portion = _make_portion(app_db, stmt, cid, 150.0)
-
-    resp = client.post('/statements/write-off', json={
-        'portion_id': portion, 'reason': 'uncollectible'})
-    assert resp.status_code == 200
-
-    entry_id = _newest_entry_id(app_db, 'expense')
-    assert entry_id is not None
-    assert _ledger_date(app_db, entry_id) == _today_midnight()
-
-
 # ---------------------------------------------------------------------------
 # The observed symptom
 # ---------------------------------------------------------------------------

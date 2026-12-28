@@ -11,38 +11,6 @@ from core.billing import apply_payment, propose_allocation
 from web.blueprints.statements.common import statements_bp, get_db
 
 
-def _get_or_create_category(cursor, name, now):
-    """Get the id of an expense category by name, creating it if missing.
-
-    Shared by the refund and write-off paths (CODE_REVIEW.md M13).
-    """
-    cursor.execute("SELECT id FROM expense_categories WHERE name = ?", (name,))
-    cat_row = cursor.fetchone()
-    if cat_row:
-        return cat_row[0]
-    cursor.execute("""
-        INSERT INTO expense_categories (name, created_at)
-        VALUES (?, ?)
-    """, (name, now))
-    return cursor.lastrowid
-
-
-def _get_or_create_payee(cursor, name, now):
-    """Get the id of a payee by name, creating it if missing.
-
-    Shared by the refund and write-off paths (CODE_REVIEW.md M13).
-    """
-    cursor.execute("SELECT id FROM payees WHERE name = ?", (name,))
-    payee_row = cursor.fetchone()
-    if payee_row:
-        return payee_row[0]
-    cursor.execute("""
-        INSERT INTO payees (name, created_at)
-        VALUES (?, ?)
-    """, (name, now))
-    return cursor.lastrowid
-
-
 def _payer_scope(cursor, portion_id):
     """Resolve the payer (client + guardian) a statement portion belongs to.
 
@@ -540,9 +508,7 @@ def write_off_statement():
     portion = dict(zip(columns, row))
 
     # Only something still open can be written off. Without this a second
-    # click (or a stale page) wrote the same portion off again — and for
-    # "uncollectible" booked a second Bad Debt expense for money that was
-    # only owed once.
+    # click (or a stale page) wrote the same portion off again.
     if portion['status'] not in ('ready', 'sent', 'partial'):
         return jsonify({
             'success': False,
@@ -550,13 +516,6 @@ def write_off_statement():
                      + ('written off.' if portion['status'] == 'written_off'
                         else 'settled.')}), 409
     
-    # Build client name
-    name_parts = [portion['first_name']]
-    if portion['middle_name']:
-        name_parts.append(portion['middle_name'])
-    name_parts.append(portion['last_name'])
-    client_name = ' '.join(name_parts)
-
     amount_owing = quantize_cents(
         dec(portion['amount_due']) - dec(portion['amount_paid']))
 
@@ -658,39 +617,9 @@ def write_off_statement():
         now
     ))
     
-    # If uncollectible, create Bad Debt expense entry
-    if reason == 'uncollectible':
-        # Check if "Bad Debt" category exists, create if not
-        category_id = _get_or_create_category(cursor, 'Bad Debt', now)
-
-        # Check if payee with file number exists, create if not
-        payee_id = _get_or_create_payee(cursor, portion['file_number'], now)
-
-        # Create expense entry
-        expense_description = "Uncollectible"
-        expense_content = f"Written off statement for {client_name}"
-        if portion['guardian_number']:
-            expense_content += f" (Guardian {portion['guardian_number']})"
-        
-        cursor.execute("""
-            INSERT INTO entries (
-                client_id, class, ledger_type, created_at, modified_at,
-                description, content, ledger_date, category_id, payee_id,
-                total_amount, tax_amount, statement_id
-            ) VALUES (?, 'expense', 'expense', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-        """, (
-            None,
-            now,
-            now,
-            expense_description,
-            expense_content,
-            _midnight(now),
-            category_id,
-            payee_id,
-            money_float(amount_owing),
-            portion['statement_entry_id']
-        ))
-    
+    # No ledger entry, whatever the reason. Income is only booked when a client
+    # pays, so an unpaid fee was never in it, and an expense would take the
+    # same money off twice.
     conn.commit()
     
     return jsonify({'success': True, 'returned_to_credit': money_float(returned)})
