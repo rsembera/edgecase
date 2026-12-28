@@ -1,5 +1,5 @@
 """The outside AirLock review's own tests (ChatGPT, functional half, from
-AirLock 690d3c2 / EdgeCase 49f4219), kept as delivered except for the paths
+AirLock 690d3c2 / EdgeCase 22240b4), kept as delivered except for the paths
 and test_consent_accepted_at_setup_can_be_sent, whose answer is that EdgeCase
 refuses wording that is too long to send. The cases after the line at the end
 were added while fixing. See docs/Outside_Review_2026-12.md.

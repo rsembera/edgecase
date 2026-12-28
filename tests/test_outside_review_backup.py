@@ -1,6 +1,6 @@
 """Backup and restore: the outside review of 2026-12-28, finding by finding.
 
-The first part is the reviewer's own test file (ChatGPT, reviewing 105e7ff),
+The first part is the reviewer's own test file (ChatGPT, reviewing 3a83c3e),
 where 23 of these failed. Two inject their fault at the point the new code
 goes through; the rest are as delivered. The second part is what the fixes
 themselves need: above all, that a restore cut off at any step can be

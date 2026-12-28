@@ -65,7 +65,7 @@ Tests: `tests/test_airlock_outside_review.py`.
 
 ### 2026-12-28 — Outside review, part 4: billing (by ChatGPT, running the code)
 
-Fourteen defects and one design question, reported against `3e4bafc`. Five
+Fourteen defects and one design question, reported against `f4f93fe`. Five
 were already fixed by the first pass below; the rest are fixed here, the
 design question included.
 
@@ -254,7 +254,7 @@ Tests: `tests/test_outside_review_editing.py`.
 ### 2026-12-28 — Outside review, part 1: backup and restore
 
 An independent review by ChatGPT of the backup and restore code at
-`105e7ff` (`docs/Outside_Review_2026-12.md`): sixteen defects, six of them
+`3a83c3e` (`docs/Outside_Review_2026-12.md`): sixteen defects, six of them
 High, and one design disagreement. All were reproduced with the reviewer's
 own tests and all are fixed. The released 2.0.5 has them too.
 

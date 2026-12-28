@@ -24,7 +24,7 @@ run it. Second pass by ChatGPT, which did. Both are at the end of this file.
 
 # EdgeCase Equalizer · Backup and restore review
 
-28 December 2026 · Part 1 checkpoint · Commit `105e7ffc7612c7bdbdd56a1396658ab0181b212e`  
+28 December 2026 · Part 1 checkpoint · Commit `3a83c3e213d6fc09ab46dedbf15394521703825d`  
 Every source reference below is relative to the root of that commit.
 
 **Hold the release.** I saved a fictional client after preparing a restore. After logout and restore, the client was absent from the live database, the original full backup and the safety backup. In a separate test a successful incremental backup triggered pruning that left zero usable restore points.
@@ -240,7 +240,7 @@ The results below concern the reviewed functional paths. A passing case does not
 
 ```sh
 python -m pytest -p no:cacheprovider -q -k 'backup or restore or disaster_recovery or logout_double_fire or timeout_double_fire'
-python -m pytest -p no:cacheprovider -q /path/to/test_edgecase_backup_105e7ff.py
+python -m pytest -p no:cacheprovider -q /path/to/test_edgecase_backup_3a83c3e.py
 ```
 
 - Project selection — **159 passed, 1,131 deselected**. The counts refer to this checkout and test environment.
@@ -255,7 +255,7 @@ python -m pytest -p no:cacheprovider -q /path/to/test_edgecase_backup_105e7ff.py
 
 # EdgeCase Equalizer · Editing and locked entries
 
-28 December 2026 · Part 1, second checkpoint · `105e7ffc7612c7bdbdd56a1396658ab0181b212e`
+28 December 2026 · Part 1, second checkpoint · `3a83c3e213d6fc09ab46dedbf15394521703825d`
 
 **Hold the release.** A clinician can correct a session note and its risk assessment, then unknowingly undo both by updating mood in another open copy. A locked session records this as a deliberate amendment. A draft loses the correction without a trace in its history.
 
@@ -441,9 +441,9 @@ I used fresh local Git clones made from the supplied review snapshot. Both worki
 
 | Run | Result |
 |---|---|
-| Selected project cases on `105e7ff` | 174 passed, 2 skipped |
-| Independent checks on `105e7ff`, twice | 34 failed as described, 9 passed on each run |
-| Same independent checks on `v2.0.4` at `6812bcc5856c8436850dc41d4f6c92abb00826e9` | 33 failed, 10 passed |
+| Selected project cases on `3a83c3e` | 174 passed, 2 skipped |
+| Independent checks on `3a83c3e`, twice | 34 failed as described, 9 passed on each run |
+| Same independent checks on `v2.0.4` at `f979689b9e37313c37c37ff6524e6b3407921c5e` | 33 failed, 10 passed |
 | Independent failures on this build | 33 defect cases across 19 findings, 1 design case |
 
 The nine passing checks cover a later meeting-link save, a normal locked amendment, a successful multi-file edit, billed-field retention, renumbering after redaction, draft finalization, the original unload guard, balanced repricing and a 60/40 split. They help distinguish these findings from a general failure to save or bill correctly.
@@ -451,7 +451,7 @@ The nine passing checks cover a later meeting-link save, a normal locked amendme
 Run the companion file **outside the clone** in a fresh Python process from the repository root with the project test dependencies and Node.js. I used Python 3.14.8 and pytest 9.2.0. The file imports this repository's fixtures and test helpers. Expected failures are ordinary assertions to make subsequent fixes visible.
 
 ```sh
-python -m pytest -p no:cacheprovider -q --tb=short /path/to/test_edgecase_editing_105e7ff.py
+python -m pytest -p no:cacheprovider -q --tb=short /path/to/test_edgecase_editing_3a83c3e.py
 ```
 
 The selected repository run used the following command.
@@ -498,7 +498,7 @@ This checkpoint covers functional editing and record integrity. I followed billi
 # EdgeCase Equalizer · Privacy in routine practice
 
 28 December 2026 · Part 1, third checkpoint  
-Reviewed `105e7ffc7612c7bdbdd56a1396658ab0181b212e` against `v2.0.4` at `6812bcc5856c8436850dc41d4f6c92abb00826e9`. All source lines refer to the newer commit.
+Reviewed `3a83c3e213d6fc09ab46dedbf15394521703825d` against `v2.0.4` at `f979689b9e37313c37c37ff6524e6b3407921c5e`. All source lines refer to the newer commit.
 
 **Keep the release on hold.** Two ordinary workflows produce a PDF that differs from what a practitioner could reasonably expect from the controls. The attendance issue is new since v2.0.4. The attachment count was already wrong on the tag.
 
@@ -610,7 +610,7 @@ The review used fresh local clones, fictional data and the repository's isolated
 Keep the companion file outside a clean checkout. From the repository root, with the project test dependencies installed, run each command in a fresh process. I used Python 3.14.8 and pytest 9.2.0. The first command prints the synthetic selections and extracted text.
 
 ```sh
-python -m pytest -p no:cacheprovider -q -s --tb=short /path/to/test_edgecase_privacy_105e7ff.py
+python -m pytest -p no:cacheprovider -q -s --tb=short /path/to/test_edgecase_privacy_3a83c3e.py
 python -m pytest -q -p no:cacheprovider -rs \
   tests/test_client_export_attachments.py \
   tests/test_report_payment_status.py \
@@ -627,9 +627,9 @@ python -m pytest -q -p no:cacheprovider -rs \
 
 # EdgeCase Equalizer · Billing, first pass
 
-28 December 2026, by Gemini, from commit `3e4bafc`. It read about half of the
+28 December 2026, by Gemini, from commit `f4f93fe`. It read about half of the
 billing code (not the ledger, the reports or the PDF generator) and could not
-run it. Its tests were run here on `3d54b6b`. Summarized rather than kept as
+run it. Its tests were run here on `19ded85`. Summarized rather than kept as
 delivered.
 
 | # | Claim | Outcome |
@@ -649,8 +649,8 @@ delivered.
 
 # EdgeCase Equalizer · Billing, second pass
 
-28 December 2026, by ChatGPT, from commit `3e4bafc`, running the code. Its
-file of 36 tests was run here on `0c97d99`, after the first pass's fixes: 14
+28 December 2026, by ChatGPT, from commit `f4f93fe`, running the code. Its
+file of 36 tests was run here on `f2f1067`, after the first pass's fixes: 14
 failed. Its tests are kept in `tests/test_outside_review_billing_2.py`.
 
 | # | Rating | Finding | Outcome |
@@ -675,7 +675,7 @@ failed. Its tests are kept in `tests/test_outside_review_billing_2.py`.
 
 # AirLock · Functional review
 
-28 December 2026, by ChatGPT, from AirLock `690d3c2` and EdgeCase `49f4219`,
+28 December 2026, by ChatGPT, from AirLock `690d3c2` and EdgeCase `22240b4`,
 running both. It declined to look for security weaknesses. All thirteen
 findings reproduced. Its tests are kept in
 `tests/test_airlock_outside_review.py`.
@@ -700,7 +700,7 @@ findings reproduced. Its tests are kept in
 
 # AirLock · Security review
 
-28 December 2026, from AirLock `690d3c2` and EdgeCase `49f4219`. Two separate
+28 December 2026, from AirLock `690d3c2` and EdgeCase `22240b4`. Two separate
 reviews: **F**, by Fable (Claude, started without this project's history), which
 ran the code and wrote 43 tests; **G**, by Gemini, which read 26 files. Neither
 rated anything High. Fable also rebuilt `mlkem768.js` from its pinned packages
