@@ -1,7 +1,7 @@
 """Editing and locked entries: the outside review of 2026-12-28, finding by
 finding.
 
-The first part is the reviewer's own test file (ChatGPT, reviewing 139a085),
+The first part is the reviewer's own test file (ChatGPT, reviewing 105e7ff),
 where 34 of these failed. Two changes: the two-editor test sends the hidden
 revision field its forms now carry, and the full-history test looks in the
 stored record, not the shortened line made for reading. The second part is

@@ -1,4 +1,4 @@
-"""The outside billing review's own tests (ChatGPT, from e6f8107), kept as
+"""The outside billing review's own tests (ChatGPT, from 3e4bafc), kept as
 delivered except that the page scripts load shared_utils.js, as the real pages
 do. Every expected amount was worked out by hand. The cases after the line at
 the end were added while fixing. See docs/Outside_Review_2026-12.md.

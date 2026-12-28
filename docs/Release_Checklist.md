@@ -32,6 +32,8 @@ docs beyond this line).
 
 1. **Gates** — full test suite green, ruff silent, tree clean. Regression
    tests proven red against prior code before this point, CHANGELOG current.
+   `git config --global core.hooksPath` must point at `~/.config/git/hooks`, the
+   guard against committing passwords. `gitleaks git .` must find nothing.
 2. **Version bump** — `APP_VERSION` (and `APP_RELEASE_NAME` for a new
    release family) in core/config.py, pyproject.toml, setup_app.py
    (CFBundleVersion + CFBundleShortVersionString). tests/test_version.py
