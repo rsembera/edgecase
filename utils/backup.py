@@ -1364,6 +1364,25 @@ def cancel_restore():
 
 
 @_serialized
+def _remove_backup_file(path):
+    """Delete a backup zip, and only a backup zip. True if a file was removed.
+
+    Pruning and the delete button act on paths a manifest entry names. An
+    entry is a claim, not evidence: a damaged or altered manifest must not
+    be able to point either of them at some other file, so nothing is
+    deleted unless it is named like an EdgeCase backup
+    (docs/Backup_Rules.md, rule 3).
+    """
+    path = Path(path)
+    if not _BACKUP_FILENAME_RE.match(path.name):
+        print(f"Warning: not deleting {path.name!r}: not a backup file name")
+        return False
+    if path.exists():
+        path.unlink()
+        return True
+    return False
+
+
 def delete_backup(backup_filename):
     """
     Delete a specific backup.
@@ -1419,8 +1438,7 @@ def delete_backup(backup_filename):
             # Newer full exists - cascade delete the incrementals
             for incr in incrementals_in_chain:
                 incr_path = resolve_backup_dir(incr) / incr['filename']
-                if incr_path.exists():
-                    incr_path.unlink()
+                _remove_backup_file(incr_path)
                 manifest['backups'].remove(incr)
             warnings.append(f"Also deleted {len(incrementals_in_chain)} dependent incremental backup(s).")
     
@@ -1439,8 +1457,7 @@ def delete_backup(backup_filename):
             raise ValueError(f"Cannot delete: {len(later_incrementals)} later backup(s) depend on this. Delete them first.")
     
     # Delete the file
-    if backup_path.exists():
-        backup_path.unlink()
+    _remove_backup_file(backup_path)
     
     # Remove from manifest
     manifest['backups'].remove(backup)
@@ -1540,16 +1557,14 @@ def cleanup_old_backups(retention, custom_location=None):
         # Delete all incrementals first
         for incr in chain['incrementals']:
             incr_path = resolve_backup_dir(incr) / incr['filename']
-            if incr_path.exists():
-                incr_path.unlink()
+            _remove_backup_file(incr_path)
             if incr in manifest['backups']:
                 manifest['backups'].remove(incr)
 
         # Delete the full backup
         if chain['full']:
             full_path = resolve_backup_dir(chain['full']) / chain['full']['filename']
-            if full_path.exists():
-                full_path.unlink()
+            _remove_backup_file(full_path)
             if chain['full'] in manifest['backups']:
                 manifest['backups'].remove(chain['full'])
     
@@ -1562,8 +1577,7 @@ def cleanup_old_backups(retention, custom_location=None):
     for backup in safety_backups:
         if backup['created_at'] < cutoff_date:
             backup_path = resolve_backup_dir(backup) / backup['filename']
-            if backup_path.exists():
-                backup_path.unlink()
+            _remove_backup_file(backup_path)
             if backup in manifest['backups']:
                 manifest['backups'].remove(backup)
             safety_deleted += 1
@@ -2082,8 +2096,14 @@ def discover_restore_points_in(folder):
             # than no sidecar — fall through and look at real files.
             print(f"Warning: manifest in {folder} matched no files on disk; "
                   f"reconstructing")
-        except (json.JSONDecodeError, ValueError, OSError) as e:
-            print(f"Warning: could not read manifest in {folder}: {e}")
+        except Exception as e:
+            # Deliberately broad. The sidecar is the folder's word, not
+            # ours (docs/Backup_Rules.md, rule 2): whatever is wrong with
+            # it — unreadable, the wrong shape, entries that are not
+            # entries — the zips beside it are still there, and recovery
+            # must not be stopped by the one file nothing depends on.
+            print(f"Warning: could not use manifest in {folder}: "
+                  f"{type(e).__name__}: {e}")
 
     entries = reconstruct_manifest_entries(folder)
     if not entries:

@@ -1,5 +1,37 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-27 — EdgeCase checked against the twelve backup rules
+
+Every rule in `docs/Backup_Rules.md` was checked against EdgeCase's own
+code, since the next release is the last installer. Nine were met. Three
+were not, all low-risk, all fixed:
+
+- **Rule 3 — deleting backups deletes only backups.** Pruning and the
+  delete button removed whatever path a manifest entry named. EdgeCase's
+  manifest never leaves the machine, so this needed a damaged or
+  hand-edited manifest to matter; now nothing is deleted unless it is named
+  like an EdgeCase backup (`_remove_backup_file`). A bogus entry is dropped
+  from the manifest and the file it named is left alone.
+- **Rule 7 — a failure after the backup is reported.** Back Up Now printed
+  a pruning failure to the console and told the page nothing. The page now
+  shows it, together with a post-backup command failure if both happen.
+- **Rule 2 — a manifest found in a backup folder never decides.** A
+  sidecar manifest whose entries were not entries (damaged or altered)
+  stopped disaster recovery from that folder with "Could not read that
+  folder", although the backups beside it were intact. Recovery now falls
+  back to reading the zip files, as it already did for a manifest that
+  was not valid JSON.
+
+Where each rule is pinned: 1 and 9 `test_restore_path_safety.py`; 2, 3, 4,
+5 (settings) and 7 `test_backup_rules.py` (18 tests, 13 red against the old
+code); 5 and 8 `test_backup_retention.py`; 6 `test_post_backup_command.py`;
+10 the broken-chain tests in `test_edgecase.py`; 11
+`test_backup_verify_v2.py`; 12 `test_review_backup_and_reset.py`.
+
+One thing noticed and left alone: finishing a restore copies any file in
+the backup's `assets/` folder whose name starts `logo.` or `signature.`,
+whatever its extension. It lands only in `assets/` and nothing runs it.
+
 ### 2026-12-27 — Rules every backup system must obey
 
 Docs only. `docs/Backup_Rules.md`: twelve rules for the backup systems of

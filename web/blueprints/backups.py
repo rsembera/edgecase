@@ -121,21 +121,27 @@ def backup_now():
                 'backup': None
             })
         
+        # What follows the backup cannot fail it, and is reported when it
+        # goes wrong (docs/Backup_Rules.md, rule 7).
+        warnings = []
+
         # Run retention cleanup
-        backup.prune_after_backup(db.get_setting('backup_retention', 'forever'), location)
+        prune_failure = backup.prune_after_backup(
+            db.get_setting('backup_retention', 'forever'), location)
+        if prune_failure:
+            warnings.append(f"Old backups could not be removed ({prune_failure}).")
         
-        # Run post-backup command if configured
-        # A failure does not fail the backup, but it is reported and the
-        # command is tried again at the end of the session.
-        warning = None
+        # Run post-backup command if configured. A failure is tried again
+        # at the end of the session.
         post_cmd = db.get_setting('post_backup_command', '')
         if post_cmd:
             failure = backup.run_post_backup_command(post_cmd)
             if failure:
                 print(f"Post-backup command FAILED ({failure})")
                 backup.record_post_backup_failure(failure)
-                warning = (f"The post-backup command failed ({failure}). "
-                           f"It will be tried again when you log out.")
+                warnings.append(f"The post-backup command failed ({failure}). "
+                                f"It will be tried again when you log out.")
+        warning = ' '.join(warnings) or None
         
         return jsonify({
             'success': True,
