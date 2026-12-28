@@ -25,6 +25,8 @@ classifiers = [
 
 dependencies = [
     "Flask>=3.1.3",
+    "Flask-WTF>=1.2.2",
+    "MarkupSafe>=3.0.0",
     "Werkzeug>=3.1.9",
     "waitress>=3.0.0",
     "sqlcipher3-wheels>=0.5.0",
@@ -41,6 +43,7 @@ dependencies = [
 ai = [
     "llama_cpp_python>=0.3.34",
     "huggingface_hub>=1.0.0",
+    "requests>=2.33.0",
 ]
 dev = [
     "pytest>=9.0.3",

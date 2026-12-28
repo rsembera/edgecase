@@ -1,5 +1,15 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Installing from source works again
+
+- **Following the README gave an app that would not start:** Flask-WTF was
+  missing from `pyproject.toml`. `requests` was missing from the AI extra.
+  A new test checks every import against the declared dependencies.
+- The README no longer asks for SQLCipher headers, which the ready-made
+  database package doesn't need, and says how to update.
+- One AirLock test handed Node more text than Linux allows on a command line.
+  It uses stdin now. The app was not affected.
+
 ### 2026-12-28 — Uncollectible write-offs no longer book a Bad Debt expense
 
 - EdgeCase counts income when a client pays, so an unpaid fee was never in it.

@@ -246,9 +246,11 @@ def test_page_crypto_module_is_opened_by_edgecase(app_db, tmp_path, hybrid):
 
 
 MANY_JS = r"""
+import { readFileSync } from 'node:fs';
 import { encryptEnvelope } from './crypto.js';
 import { ml_kem768 } from './mlkem768.js';
-const keys = JSON.parse(process.argv[2]);
+// On stdin: a hundred keys are too long for a Linux command line.
+const keys = JSON.parse(readFileSync(0, 'utf8'));
 const out = [];
 for (const [kid, pub] of keys) {
   out.push(await encryptEnvelope('form ' + kid, pub, kid, new TextEncoder().encode('aad')));
@@ -281,7 +283,8 @@ def test_the_two_mlkem_libraries_agree(tmp_path):
     script.write_text(MANY_JS)
     keys = [ac.generate_keypair() for _ in range(100)]
     result = json.loads(subprocess.run(
-        ["node", str(script), json.dumps([[kid, public] for kid, _, public in keys])],
+        ["node", str(script)],
+        input=json.dumps([[kid, public] for kid, _, public in keys]),
         capture_output=True, text=True, timeout=60, check=True).stdout)
     for (kid, pem, _), envelope in zip(keys, result["out"], strict=True):
         assert ac.decrypt_envelope(envelope, {kid: pem}, b"aad") == b"form " + kid.encode()

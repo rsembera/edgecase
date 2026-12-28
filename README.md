@@ -38,43 +38,38 @@ Or run from source (see below).
 - Features intended to support PHIPA workflows (locked records, retention periods, audit trail)
 - Local AI assistant for session notes (optional)
 
-## Requirements
+## Installing from source
 
-- Python 3.11+ (3.13 recommended)
-- macOS, Linux, or Windows
-
-### macOS
-
-```bash
-brew install sqlcipher
-export LDFLAGS="-L/opt/homebrew/opt/sqlcipher/lib"
-export CPPFLAGS="-I/opt/homebrew/opt/sqlcipher/include"
-```
-
-### Linux (Debian/Ubuntu)
-
-```bash
-sudo apt install python3-venv python3-dev libsqlcipher-dev
-```
-
-### Windows
-
-SQLCipher installation on Windows requires additional steps. See [sqlcipher3-wheels documentation](https://github.com/niccokunzmann/sqlcipher3-wheels).
-
-## Installation
+You need Python 3.11 or later (tested on 3.13 and 3.14) and Git. On Debian or
+Ubuntu: `sudo apt install python3-venv git`.
 
 ```bash
 git clone https://github.com/rsembera/edgecase.git
 cd edgecase
-python -m venv venv
+python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -e .
 ```
+
+Tested on macOS (Apple Silicon) and Debian. Windows hasn't been tested.
 
 ### With AI features (optional)
 
 ```bash
 pip install -e ".[ai]"
+```
+
+This compiles a component, so it needs a C++ compiler: `xcode-select --install`
+on a Mac, `sudo apt install build-essential` on Debian or Ubuntu.
+
+### Updating
+
+Make a backup in EdgeCase first, then:
+
+```bash
+git pull
+source venv/bin/activate
+pip install -e .   # or ".[ai]"
 ```
 
 ## Running
