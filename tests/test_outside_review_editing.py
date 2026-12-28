@@ -775,3 +775,12 @@ def test_an_intake_import_keeps_what_it_replaced():
     assert earlier_text(edit) == [("Phone", "613-555-0101")]
     edit["description"] = "Phone: 613-555-0101 → 613-555-0102"
     assert earlier_text(edit) == []
+
+
+def test_a_session_form_does_not_credit_the_client_type_with_a_fee(client, app_db):
+    """Client types have no fees; the label was a leftover."""
+    cid = app_db.add_client({"first_name": "Ann", "last_name": "Example",
+                             "file_number": "FS-1", "type_id": 1})
+    app_db.add_entry({"client_id": cid, "class": "profile", "description": "Ann Example"})
+    page = client.get(f"/client/{cid}/session").get_data(as_text=True)
+    assert 'id="fee-source"' in page and "Source: Client Type" not in page

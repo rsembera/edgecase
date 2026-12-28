@@ -1,5 +1,13 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Session form: a wrong "Source: Client Type" label
+
+- The fee section said its fee came from the client type until a format was
+  picked, and always on a saved session. Client types have had no fees since
+  before 1.0. It is blank now until EdgeCase fills a fee in.
+- `tools/gen_site_reference.py` writes the redesigned website's reference
+  pages, and includes columns added after a table was first created.
+
 ### 2026-12-28 — Client export: files on Items were missing
 
 Found while checking the website's documentation against the app. Neither
