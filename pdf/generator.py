@@ -15,6 +15,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
 from core.encryption import decrypt_file_to_bytes
 from core.config import get_assets_path
+from core.billing import guardian1_percent
 from core.money import dec, quantize_cents, to_cents, get_currency_symbol, format_currency
 from core.db.providers import provider_line
 from io import BytesIO
@@ -431,7 +432,7 @@ class StatementPDFGenerator:
         has_g2 = bool(profile and profile.get('has_guardian2')
                       and profile.get('guardian2_name'))
         split_percentages = bool(guardian_number and profile and has_g2)
-        g1_percent = dec(profile.get('guardian1_pays_percent', 100) or 100) if profile else dec(100)
+        g1_percent = guardian1_percent(profile) if profile else dec(100)
         
         # First pass: check if any entries have tax and build line items
         has_tax = False

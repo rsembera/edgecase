@@ -343,7 +343,7 @@ tap confirms.
 ### Locking Behavior
 
 **Lock immediately:**
-- Session, Communication, Absence, Item
+- Session, Communication, Absence, Item, Upload (Upload since 2026-11-11)
 - Reason: Billable records, financial implications
 - Result: Immutable after creation, only edit history appends
 
@@ -353,9 +353,9 @@ tap confirms.
 - Result: Editable until first change, then immutable with history
 
 **Never lock:**
-- Upload, Income, Expense
+- Income, Expense
 - Reason: Administrative records, need flexibility
-- Result: Always editable, but history still tracked
+- Result: Always editable, no history
 
 ### Why This Works
 
@@ -1950,3 +1950,32 @@ verified prompt rule, not an unverified one.
 **A cut section stops the run.** Continuing would leave a gap in the middle
 of a clinical note, which is harder to notice than a missing ending.
 
+
+---
+
+## 2026-12-28 — One way to save an entry
+
+**Problem.** Each entry route read the old row, wrote the history, locked,
+wrote the change and added files as separate commits, with its own list of
+fields to log. An outside review found 19 defects that came down to that:
+half-finished saves, unlogged fields, rules present on one route and missing
+on its twin, and an older window silently undoing a newer save.
+
+**Decision.** `web/blueprints/entries/saving.py`. A route only says what its
+form means (`_session_from_form` and its siblings, shared by create and
+edit). `save_entry` does the rest inside `db.transaction()`: all of it or
+none. `FIELDS` lists what each type's history covers; a saved column missing
+from it is still recorded.
+
+**Out-of-date forms** are refused by a fingerprint of the entry's own
+fields, carried in the form as `revision`. Chosen over a counter column
+because it needs no migration and no write path can forget to bump it, and
+because changes that do not touch the form (renumbering, removing a file) do
+not make it stale.
+
+**History keeps complete earlier values**, not only the shortened line made
+for reading (Richard's decision). Redaction still removes everything.
+
+**Also decided (Richard).** A consultation costs what its form shows, which
+Settings fills in, including $0. A file number that has belonged to one
+client is never given to another.

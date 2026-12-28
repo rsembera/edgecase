@@ -42,15 +42,38 @@ class ClientMixin:
         ))
         
         client_id = cursor.lastrowid
-        conn.commit()
+        self.commit()
         
         return client_id
     
-    def file_number_exists(self, file_number: str) -> bool:
-        """Check if a file number already exists."""
+    def file_number_exists(self, file_number: str,
+                           for_client: Optional[int] = None) -> bool:
+        """Is a file number in use, or was it ever, by another client?
+
+        `for_client` is a client being renumbered, who may keep their number
+        or go back to one of their own.
+        """
         conn = self.connect()
         cursor = conn.cursor()
-        cursor.execute("SELECT 1 FROM clients WHERE file_number = ?", (file_number,))
+        me = for_client if for_client is not None else -1
+        cursor.execute("SELECT 1 FROM clients WHERE file_number = ? AND id != ?",
+                       (file_number, me))
+        if cursor.fetchone() is not None:
+            return True
+        # A number a client has left behind is theirs for good. Their
+        # payments are in the ledger under it.
+        cursor.execute("SELECT 1 FROM retired_file_numbers "
+                       "WHERE file_number = ? AND client_id != ?", (file_number, me))
+        if cursor.fetchone() is not None:
+            return True
+        # Renumbered before 2026-12-28, when nothing was kept: a payment
+        # recorded under this number belongs to someone else.
+        cursor.execute("""
+            SELECT 1 FROM entries e
+            JOIN payment_allocations a ON a.entry_id = e.id
+            WHERE e.class = 'income' AND e.source = ? AND a.client_id != ?
+            LIMIT 1
+        """, (file_number, me))
         if cursor.fetchone() is not None:
             return True
         # A file number retired with a disposed client stays retired: the
@@ -160,12 +183,58 @@ class ClientMixin:
         'guardian1_amount', 'guardian2_amount',
     })
 
+    def file_numbers_of(self, client_id: int) -> List[str]:
+        """A client's file number, followed by any they had before."""
+        cursor = self.connect().cursor()
+        cursor.execute("SELECT file_number FROM clients WHERE id = ?", (client_id,))
+        numbers = [row[0] for row in cursor.fetchall()]
+        cursor.execute("SELECT file_number FROM retired_file_numbers "
+                       "WHERE client_id = ? ORDER BY retired_at", (client_id,))
+        return numbers + [row[0] for row in cursor.fetchall() if row[0] not in numbers]
+
+    def client_ledger_filters(self, client_id: int):
+        """SQL picking one client's rows out of the ledger, for the Payment
+        Record and its preview: ((income sql, params), (refund sql, params)).
+        `e` is the entries table.
+
+        Who a payment belongs to is read from its allocations, or from the
+        statement it paid. The payor text is only a fallback for rows that
+        have neither (typed into the ledger by hand). It used to count on
+        its own, so a second client given a renumbered client's old file
+        number got their payments on the record as well.
+        """
+        numbers = self.file_numbers_of(client_id)
+        marks = ','.join('?' * len(numbers))
+        mine = ("(SELECT id FROM entries WHERE class = 'statement' "
+                "AND client_id = ?)")
+        unowned = ("e.statement_id IS NULL AND NOT EXISTS "
+                   "(SELECT 1 FROM payment_allocations x WHERE x.entry_id = e.id)")
+        income = (f"(EXISTS (SELECT 1 FROM payment_allocations a "
+                  f"WHERE a.entry_id = e.id AND a.client_id = ?) "
+                  f"OR e.statement_id IN {mine} "
+                  f"OR ({unowned} AND e.source IN ({marks})))",
+                  (client_id, client_id, *numbers))
+        refund = (f"(e.statement_id IN {mine} OR (e.statement_id IS NULL "
+                  f"AND e.payee_id IN (SELECT id FROM payees WHERE name IN ({marks}))))",
+                  (client_id, *numbers))
+        return income, refund
+
     def update_client(self, client_id: int, client_data: Dict[str, Any]) -> bool:
         """Update client."""
         conn = self.connect()
         cursor = conn.cursor()
 
         now = int(time.time())
+
+        if client_data.get('file_number'):
+            cursor.execute("""
+                INSERT OR IGNORE INTO retired_file_numbers
+                SELECT file_number, id, ? FROM clients
+                WHERE id = ? AND file_number != ?
+            """, (now, client_id, client_data['file_number']))
+            cursor.execute("DELETE FROM retired_file_numbers "
+                           "WHERE client_id = ? AND file_number = ?",
+                           (client_id, client_data['file_number']))
 
         # The wait list only exists for Inactive clients. Any type change to
         # something else drops the client off it, here rather than in the
@@ -197,7 +266,7 @@ class ClientMixin:
             WHERE id = ?
         """, values)
         
-        conn.commit()
+        self.commit()
         
         return True
     
@@ -240,7 +309,7 @@ class ClientMixin:
                 SET waitlisted_at = NULL, waitlist_note = NULL, modified_at = ?
                 WHERE id = ?
             """, (now, client_id))
-            conn.commit()
+            self.commit()
             return True
 
         if not self._is_inactive_type(client['type_id']):
@@ -252,7 +321,7 @@ class ClientMixin:
                 waitlist_note = ?, modified_at = ?
             WHERE id = ?
         """, (now, (note or '').strip() or None, now, client_id))
-        conn.commit()
+        self.commit()
         return True
 
     def get_waitlist(self) -> List[Dict[str, Any]]:
@@ -472,6 +541,7 @@ class ClientMixin:
             WHERE c.is_deleted = 0
             AND e.class = 'session'
             AND COALESCE(e.is_consultation, 0) = 0
+            AND COALESCE(e.is_redacted, 0) = 0
             AND e.session_date BETWEEN ? AND ?
         """, (start_ts, end_ts))
         return cursor.fetchone()[0]

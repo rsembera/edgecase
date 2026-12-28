@@ -6,6 +6,12 @@
         <div class="history-item">
             <span class="timestamp">{{ edit.timestamp | timestamp_to_date }}</span>
             <span class="changes">{{ edit.description | close_tags | safe }}</span>
+            {% for label, text in edit | earlier_text %}
+            <details>
+                <summary>{{ label }} before this change</summary>
+                <div class="earlier-text">{{ text }}</div>
+            </details>
+            {% endfor %}
         </div>
         {% endfor %}
     </div>
@@ -40,6 +46,24 @@
 
 .history-item:last-child {
     border-bottom: none;
+}
+
+.history-item details {
+    margin-top: 0.375rem;
+}
+
+.history-item summary {
+    cursor: pointer;
+    color: #115D4F;
+}
+
+.earlier-text {
+    white-space: pre-wrap;
+    margin-top: 0.375rem;
+    padding: 0.625rem 0.75rem;
+    background: white;
+    border: 1px solid #E5E7EB;
+    border-radius: 0.375rem;
 }
 
 .timestamp {

@@ -454,13 +454,15 @@ def client_file(client_id):
     now = datetime.now()
     
     # Filter to get only sessions for counting
-    session_entries = [e for e in all_entries if e['class'] == 'session']
+    session_entries = [e for e in all_entries
+                       if e['class'] == 'session' and not e.get('is_redacted')]
     session_count = sum(1 for e in session_entries if not e.get('is_consultation'))
     consultation_count = sum(1 for e in session_entries if e.get('is_consultation'))
     
     # Count absences for this calendar year only
     year_start = int(datetime(now.year, 1, 1).timestamp())
-    absence_entries = [e for e in all_entries if e['class'] == 'absence' and (e.get('absence_date') or 0) >= year_start]
+    absence_entries = [e for e in all_entries if e['class'] == 'absence' and not e.get('is_redacted')
+                       and (e.get('absence_date') or 0) >= year_start]
     absence_count = len(absence_entries)
     
     # Filter entries by selected classes for display
@@ -776,10 +778,13 @@ def wait_list_remove(client_id):
     running as before."""
     client = db.get_client(client_id)
     if client and client.get('waitlisted_at'):
-        db.set_client_waitlist(client_id, False)
-        profile = db.get_profile_entry(client_id)
-        if profile and db.is_entry_locked(profile['id']):
-            db.add_to_edit_history(profile['id'], "Wait List: Removed")
+        with db.transaction():
+            db.set_client_waitlist(client_id, False)
+            profile = db.get_profile_entry(client_id)
+            if profile and profile.get('locked'):
+                db.add_to_edit_history(profile['id'], "Wait List: Removed", [
+                    {'field': 'waitlist_note', 'label': 'Wait List Note',
+                     'value': client.get('waitlist_note')}])
     return redirect(url_for('clients.wait_list'))
 
 @clients_bp.route('/client/<int:client_id>/export')

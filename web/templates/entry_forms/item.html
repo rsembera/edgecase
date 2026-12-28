@@ -39,6 +39,7 @@
     
     <form method="POST" enctype="multipart/form-data" data-dirty-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
         <input type="hidden" id="has-entry" value="{% if entry %}true{% else %}false{% endif %}">
         
         {% if is_billed %}
@@ -60,7 +61,7 @@
             <div class="form-group">
                 <label>Time</label>
                 <div id="item-time-picker"></div>
-                <input type="hidden" id="item_time" name="item_time" value="{{ entry.item_time if entry else '' }}">
+                <input type="hidden" id="item_time" name="item_time" value="{{ entry.item_time or '' if entry else '' }}">
             </div>
         </div>
         
@@ -70,7 +71,7 @@
             <input type="text" 
                    id="description" 
                    name="description" 
-                   value="{{ entry.description if entry else '' }}"
+                   value="{{ entry.description or '' if entry else '' }}"
                    placeholder="Brief summary (e.g., 'Book: Feeling Good', 'Court report')"
                    required>
             <div class="helper-text">Short description that appears in the entry list</div>
@@ -124,7 +125,7 @@
                     <label for="guardian1_amount">{{ profile.guardian1_name }}</label>
                     <input type="number" id="guardian1_amount" name="guardian1_amount" 
                         step="0.01"
-                        value="{{ '%.2f'|format(entry.guardian1_amount) if entry and entry.guardian1_amount else '' }}"
+                        value="{{ '%.2f'|format(entry.guardian1_amount) if entry and entry.guardian1_amount is not none else '' }}"
                         placeholder="0.00"
                         oninput="syncGuardianAmounts('g1')"
                         onblur="formatToTwoDecimals(this)" {% if is_billed %}disabled{% endif %}>
@@ -133,7 +134,7 @@
                     <label for="guardian2_amount">{{ profile.guardian2_name }}</label>
                     <input type="number" id="guardian2_amount" name="guardian2_amount" 
                         step="0.01"
-                        value="{{ '%.2f'|format(entry.guardian2_amount) if entry and entry.guardian2_amount else '' }}"
+                        value="{{ '%.2f'|format(entry.guardian2_amount) if entry and entry.guardian2_amount is not none else '' }}"
                         placeholder="0.00"
                         oninput="syncGuardianAmounts('g2')"
                         onblur="formatToTwoDecimals(this)" {% if is_billed %}disabled{% endif %}>
@@ -147,7 +148,7 @@
             <label for="content">Notes</label>
             <textarea id="content" 
                       name="content" 
-                      placeholder="Additional notes about the item...">{{ entry.content if entry else '' }}</textarea>
+                      placeholder="Additional notes about the item...">{{ entry.content or '' if entry else '' }}</textarea>
             <div class="helper-text">
                 Supports Markdown formatting.
             </div>
@@ -275,8 +276,8 @@
      data-is-edit="{% if is_edit %}true{% else %}false{% endif %}"
      data-is-billed="{% if is_billed %}true{% else %}false{% endif %}"
      data-has-two-guardians="{% if profile and profile.is_minor and profile.guardian1_name and profile.has_guardian2 and profile.guardian2_name %}true{% else %}false{% endif %}"
-     data-guardian1-percent="{{ profile.guardian1_pays_percent if profile and profile.guardian1_pays_percent else 50 }}"
-     data-guardian2-percent="{{ profile.guardian2_pays_percent if profile and profile.guardian2_pays_percent else 50 }}">
+     data-guardian1-percent="{{ profile.guardian1_pays_percent if profile and profile.guardian1_pays_percent is not none else 50 }}"
+     data-guardian2-percent="{{ profile.guardian2_pays_percent if profile and profile.guardian2_pays_percent is not none else 50 }}">
 </div>
 
 {% include 'components/unsaved_changes_modal.html' %}

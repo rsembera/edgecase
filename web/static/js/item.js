@@ -118,8 +118,10 @@ function initGuardianData() {
         hasTwoGuardians = itemData.dataset.hasTwoGuardians === 'true';
         isBilled = itemData.dataset.isBilled === 'true';
         isEditMode = itemData.dataset.isEdit === 'true';
-        guardian1Percent = parseFloat(itemData.dataset.guardian1Percent) || 50;
-        guardian2Percent = parseFloat(itemData.dataset.guardian2Percent) || 50;
+        // 0 is a real share, so no "|| 50" here
+        const share = parseFloat(itemData.dataset.guardian1Percent);
+        guardian1Percent = isNaN(share) ? 50 : share;
+        guardian2Percent = 100 - guardian1Percent;
     }
 }
 
@@ -192,6 +194,24 @@ document.addEventListener('DOMContentLoaded', function() {
     // Auto-populate guardian split based on profile percentages for new items
     if (hasTwoGuardians && !isEditMode && !isBilled) {
         autoPopulateGuardianSplit();
+    }
+    
+    // The guardians' shares must add up to the price. Repricing an item used
+    // to leave the old split behind it, and bill more than the total.
+    if (hasTwoGuardians && !isBilled) {
+        const g1 = document.getElementById('guardian1_amount');
+        const g2 = document.getElementById('guardian2_amount');
+        g1.form.addEventListener('submit', function(e) {
+            if (!g1.value && !g2.value) return;   // the profile's percentages apply
+            const cents = (input) => Math.round((parseFloat(input.value) || 0) * 100);
+            const fee = document.getElementById('fee');
+            if (cents(g1) + cents(g2) !== cents(fee)) {
+                e.preventDefault();
+                showValidationModal('The guardians\' shares add up to '
+                    + ((cents(g1) + cents(g2)) / 100).toFixed(2) + ', but the item is '
+                    + (cents(fee) / 100).toFixed(2) + '. Please enter the split again.');
+            }
+        });
     }
     
     // Add form submission validation - fee must be non-zero (all items)

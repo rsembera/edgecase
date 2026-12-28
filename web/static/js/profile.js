@@ -320,9 +320,15 @@ function validateGuardianAmounts() {
         return true;
     }
     
+    // One guardian pays everything. The percentage field is hidden then, and
+    // blank on a new profile.
+    if (!hasGuardian2 || !hasGuardian2.checked) {
+        document.getElementById('guardian1_amount').value = '100';
+        return true;
+    }
+    
     const guardian1Percent = parseInt(document.getElementById('guardian1_amount').value) || 0;
-    const guardian2Percent = hasGuardian2 && hasGuardian2.checked ? 
-                            (parseInt(document.getElementById('guardian2_amount').value) || 0) : 0;
+    const guardian2Percent = parseInt(document.getElementById('guardian2_amount').value) || 0;
     
     const total = guardian1Percent + guardian2Percent;
     
@@ -412,6 +418,7 @@ document.getElementById('profile-form').addEventListener('submit', function(e) {
     } else {
         // Validation passed, submit the form
         validationPassed = true;
+        this.dispatchEvent(new Event('guard:release'));
         this.submit();
     }
 });

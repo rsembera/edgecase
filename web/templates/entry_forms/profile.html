@@ -69,6 +69,7 @@
 
     <form method="post" id="profile-form" data-dirty-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
     
     <div class="form-row">
             <div class="form-group">
@@ -144,7 +145,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                <input type="hidden" id="date_of_birth" name="date_of_birth" value="{{ profile.date_of_birth if profile else '' }}">
+                <input type="hidden" id="date_of_birth" name="date_of_birth" value="{{ profile.date_of_birth or '' if profile else '' }}">
             </div>
             
             <div class="form-group">
@@ -159,7 +160,7 @@
             <div class="form-group">
                 <label for="address">Address</label>
                 <textarea id="address" name="address" rows="5" 
-                          placeholder="123 Main Street&#10;Apt 4B&#10;Toronto, ON M5V 1A1&#10;Canada">{{ profile.address if profile else '' }}</textarea>
+                          placeholder="123 Main Street&#10;Apt 4B&#10;Toronto, ON M5V 1A1&#10;Canada">{{ profile.address or '' if profile else '' }}</textarea>
             </div>
         </div>
         
@@ -167,13 +168,13 @@
             <div class="form-group">
                 <label for="email">Email</label>
                 <input type="email" id="email" name="email" 
-                       value="{{ profile.email if profile else '' }}">
+                       value="{{ profile.email or '' if profile else '' }}">
             </div>
             
             <div class="form-group">
                 <label for="phone">Cell</label>
                 <input type="tel" id="phone" name="phone" 
-                       value="{{ profile.phone if profile else '' }}"
+                       value="{{ profile.phone or '' if profile else '' }}"
                        placeholder="(613) 555-1234"
                        class="phone-input">
             </div>
@@ -183,7 +184,7 @@
             <div class="form-group">
                 <label for="home_phone">Home Phone</label>
                 <input type="tel" id="home_phone" name="home_phone" 
-                       value="{{ profile.home_phone if profile else '' }}"
+                       value="{{ profile.home_phone or '' if profile else '' }}"
                        placeholder="(613) 555-1234"
                        class="phone-input">
             </div>
@@ -191,7 +192,7 @@
             <div class="form-group">
                 <label for="work_phone">Work Phone</label>
                 <input type="tel" id="work_phone" name="work_phone" 
-                       value="{{ profile.work_phone if profile else '' }}"
+                       value="{{ profile.work_phone or '' if profile else '' }}"
                        placeholder="(613) 555-1234"
                        class="phone-input">
             </div>
@@ -237,14 +238,14 @@
             <div class="form-group">
                 <label for="emergency_contact_name">Emergency Contact Name</label>
                 <input type="text" id="emergency_contact_name" name="emergency_contact_name" 
-                       value="{{ profile.emergency_contact_name if profile else '' }}"
+                       value="{{ profile.emergency_contact_name or '' if profile else '' }}"
                        placeholder="Optional">
             </div>
             
             <div class="form-group">
                 <label for="emergency_contact_phone">Emergency Contact Phone</label>
                 <input type="tel" id="emergency_contact_phone" name="emergency_contact_phone" 
-                       value="{{ profile.emergency_contact_phone if profile else '' }}"
+                       value="{{ profile.emergency_contact_phone or '' if profile else '' }}"
                        placeholder="(613) 555-1234"
                        class="phone-input">
             </div>
@@ -254,7 +255,7 @@
             <div class="form-group">
                 <label for="emergency_contact_relationship">Emergency Contact Relationship</label>
                 <input type="text" id="emergency_contact_relationship" name="emergency_contact_relationship" 
-                       value="{{ profile.emergency_contact_relationship if profile else '' }}"
+                       value="{{ profile.emergency_contact_relationship or '' if profile else '' }}"
                        placeholder="e.g., Spouse, Parent, Friend">
             </div>
         </div>
@@ -263,7 +264,7 @@
             <div class="form-group">
                 <label for="referral_source">Referral Source</label>
                 <input type="text" id="referral_source" name="referral_source" 
-                       value="{{ profile.referral_source if profile else '' }}"
+                       value="{{ profile.referral_source or '' if profile else '' }}"
                        placeholder="e.g., Referral, Online search, Insurance directory">
             </div>
         </div>
@@ -272,7 +273,7 @@
             <div class="form-group">
                 <label for="additional_info">Additional Information</label>
                 <textarea id="additional_info" name="additional_info" 
-                          placeholder="Any other relevant information about the client...">{{ profile.additional_info if profile else '' }}</textarea>
+                          placeholder="Any other relevant information about the client...">{{ profile.additional_info or '' if profile else '' }}</textarea>
                 <p class="help-text">Supports Markdown formatting</p>
             </div>
         </div>
@@ -406,14 +407,14 @@
                 <div class="form-group">
                     <label for="guardian1_name">Name</label>
                     <input type="text" id="guardian1_name" name="guardian1_name"
-                           value="{{ profile.guardian1_name if profile else '' }}"
+                           value="{{ profile.guardian1_name or '' if profile else '' }}"
                            placeholder="Guardian's full name">
                 </div>
                 
                 <div class="form-group">
                     <label for="guardian1_email">Email</label>
                     <input type="email" id="guardian1_email" name="guardian1_email"
-                           value="{{ profile.guardian1_email if profile else '' }}"
+                           value="{{ profile.guardian1_email or '' if profile else '' }}"
                            placeholder="For invoices">
                 </div>
             </div>
@@ -422,7 +423,7 @@
                 <div class="form-group">
                     <label for="guardian1_phone">Phone</label>
                     <input type="tel" id="guardian1_phone" name="guardian1_phone"
-                           value="{{ profile.guardian1_phone if profile else '' }}"
+                           value="{{ profile.guardian1_phone or '' if profile else '' }}"
                            placeholder="(613) 555-1234"
                            class="phone-input guardian-phone">
                 </div>
@@ -432,7 +433,7 @@
                     <label for="guardian1_amount">Pays (%)</label>
                     <input type="number" id="guardian1_amount" name="guardian1_amount"
                            step="1" min="0" max="100"
-                           value="{{ profile.guardian1_pays_percent | int if profile and profile.guardian1_pays_percent else '' }}"
+                           value="{{ profile.guardian1_pays_percent | int if profile and profile.guardian1_pays_percent is not none and (profile.guardian1_pays_percent or profile.guardian2_pays_percent) else '' }}"
                            placeholder="60"
                            class="guardian-amount">
                 </div>
@@ -442,7 +443,7 @@
                 <div class="form-group">
                     <label for="guardian1_address">Address</label>
                     <textarea id="guardian1_address" name="guardian1_address" rows="3"
-                              placeholder="For invoices and statements">{{ profile.guardian1_address if profile else '' }}</textarea>
+                              placeholder="For invoices and statements">{{ profile.guardian1_address or '' if profile else '' }}</textarea>
                 </div>
             </div>
             
@@ -464,14 +465,14 @@
                     <div class="form-group">
                         <label for="guardian2_name">Name</label>
                         <input type="text" id="guardian2_name" name="guardian2_name"
-                               value="{{ profile.guardian2_name if profile else '' }}"
+                               value="{{ profile.guardian2_name or '' if profile else '' }}"
                                placeholder="Guardian's full name">
                     </div>
                     
                     <div class="form-group">
                         <label for="guardian2_email">Email</label>
                         <input type="email" id="guardian2_email" name="guardian2_email"
-                               value="{{ profile.guardian2_email if profile else '' }}"
+                               value="{{ profile.guardian2_email or '' if profile else '' }}"
                                placeholder="For invoices">
                     </div>
                 </div>
@@ -480,7 +481,7 @@
                     <div class="form-group">
                         <label for="guardian2_phone">Phone</label>
                         <input type="tel" id="guardian2_phone" name="guardian2_phone"
-                               value="{{ profile.guardian2_phone if profile else '' }}"
+                               value="{{ profile.guardian2_phone or '' if profile else '' }}"
                                placeholder="(613) 555-1234"
                                class="phone-input guardian-phone">
                     </div>
@@ -489,7 +490,7 @@
                         <label for="guardian2_amount">Pays (%)</label>
                         <input type="number" id="guardian2_amount" name="guardian2_amount"
                                step="1" min="0" max="100"
-                               value="{{ profile.guardian2_pays_percent | int if profile and profile.guardian2_pays_percent else '' }}"
+                               value="{{ profile.guardian2_pays_percent | int if profile and profile.guardian2_pays_percent is not none and (profile.guardian1_pays_percent or profile.guardian2_pays_percent) else '' }}"
                                placeholder="40"
                                class="guardian-amount">
                     </div>
@@ -499,7 +500,7 @@
                     <div class="form-group">
                         <label for="guardian2_address">Address</label>
                         <textarea id="guardian2_address" name="guardian2_address" rows="3"
-                                  placeholder="For invoices and statements">{{ profile.guardian2_address if profile else '' }}</textarea>
+                                  placeholder="For invoices and statements">{{ profile.guardian2_address or '' if profile else '' }}</textarea>
                     </div>
                 </div>
             </div>

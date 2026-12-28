@@ -55,6 +55,34 @@ def compute_statement_totals(entries: List[Dict[str, Any]]) -> Tuple[Decimal, De
     return total, total_tax
 
 
+def guardian1_percent(profile: Dict[str, Any]) -> Decimal:
+    """The first guardian's share, in percent.
+
+    0 is a real answer (the second guardian pays everything). Only a missing
+    share, or a profile where neither has one, falls back to 100.
+    """
+    share = profile.get('guardian1_pays_percent')
+    if share is None or share == '':
+        return Decimal(100)
+    if not dec(share) and not dec(profile.get('guardian2_pays_percent') or 0):
+        return Decimal(100)
+    return dec(share)
+
+
+def item_shares_problem(fee, guardian1, guardian2) -> Optional[str]:
+    """What is wrong with an item's guardian shares, or None. Both blank
+    means the profile's percentages apply."""
+    if guardian1 is None and guardian2 is None:
+        return None
+    if guardian1 is None or guardian2 is None:
+        return "Enter both guardians' shares, or leave both blank."
+    if to_cents(dec(guardian1) + dec(guardian2)) != to_cents(dec(fee)):
+        return (f"The guardians' shares add up to "
+                f"{quantize_cents(dec(guardian1) + dec(guardian2))}, but the item "
+                f"is {quantize_cents(dec(fee))}. Enter the split again.")
+    return None
+
+
 def split_guardian_amounts(entries: List[Dict[str, Any]],
                            profile: Dict[str, Any],
                            total: Decimal) -> List[Tuple[int, Decimal]]:
@@ -76,7 +104,7 @@ def split_guardian_amounts(entries: List[Dict[str, Any]],
         # field is hidden in the UI in this case (CODE_REVIEW.md H3).
         return [(1, quantize_cents(total))]
 
-    g1_percent = dec(profile.get('guardian1_pays_percent', 100) or 100)
+    g1_percent = guardian1_percent(profile)
 
     g1_explicit = Decimal('0.00')
     g2_explicit = Decimal('0.00')

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Not saved{% endblock %}
+{% block content %}
+<div style="max-width:38rem;margin:3rem auto;padding:2rem;background:white;border-radius:1rem;box-shadow:0 4px 20px rgba(0,0,0,0.12);">
+    <h1 style="font-size:1.375rem;margin-bottom:0.75rem;">{{ title }}</h1>
+    <p>{{ message }}</p>
+    {% if typed %}
+    <p style="margin-top:0.75rem;">Here is what you wrote, so you can copy it:</p>
+    {% for text in typed %}
+    <textarea readonly rows="8" style="width:100%;margin-top:0.75rem;padding:0.75rem;border:1px solid #D1D5DB;border-radius:0.5rem;font:inherit;" onclick="this.select()">
+{{ text }}</textarea>
+    {% endfor %}
+    {% endif %}
+    {% if files %}<p style="margin-top:0.75rem;">You'll need to choose your files again.</p>{% endif %}
+    {% if current %}
+    <p style="margin-top:1.5rem;">
+        <a class="btn" href="{{ current }}" target="_blank" rel="noopener">Open the saved version</a>
+    </p>
+    {% endif %}
+</div>
+{% endblock %}

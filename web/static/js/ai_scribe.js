@@ -423,7 +423,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ content: content })
+                body: JSON.stringify({ content: content, revision: window.ENTRY_REVISION })
             });
             
             const data = await response.json();

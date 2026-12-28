@@ -57,7 +57,8 @@ def test_item_edit_rounds_money_to_cents(client, app_db):
                             'fee': 10.0, 'locked': 1})
     client.post(f'/client/{cid}/item/{eid}', data={
         'description': 'Report', 'item_date': time.strftime('%Y-%m-%d'),
-        'base_price': '10.005', 'fee': '10.005', 'guardian1_amount': '3.335'})
+        'base_price': '10.005', 'fee': '10.005', 'guardian1_amount': '3.335',
+        'guardian2_amount': '6.67'})
     entry = app_db.get_entry(eid)
     assert (entry['fee'], entry['base_price'], entry['guardian1_amount']) == \
         (10.01, 10.01, 3.34)

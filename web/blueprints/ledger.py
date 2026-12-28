@@ -179,11 +179,11 @@ def create_income():
             'content': request.form.get('content', '')
         }
         
-        entry_id = db.add_entry(income_data)
-        
         files = request.files.getlist('files[]')
         descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db)
+        with db.transaction():
+            entry_id = db.add_entry(income_data)
+            save_uploaded_files(files, descriptions, entry_id, db)
         
         return redirect(url_for('ledger.ledger'))
     
@@ -230,9 +230,9 @@ def edit_income(entry_id):
         
         files = request.files.getlist('files[]')
         descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db)
-        
-        db.update_entry(entry_id, income_data, allow_locked=True)
+        with db.transaction():
+            save_uploaded_files(files, descriptions, entry_id, db)
+            db.update_entry(entry_id, income_data, allow_locked=True)
         
         return redirect(url_for('ledger.ledger'))
     
@@ -342,11 +342,11 @@ def create_expense():
             'content': request.form.get('content', '')
         }
         
-        entry_id = db.add_entry(expense_data)
-        
         files = request.files.getlist('files[]')
         descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db)
+        with db.transaction():
+            entry_id = db.add_entry(expense_data)
+            save_uploaded_files(files, descriptions, entry_id, db)
         
         return redirect(url_for('ledger.ledger'))
     
@@ -408,9 +408,9 @@ def edit_expense(entry_id):
         
         files = request.files.getlist('files[]')
         descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db)
-        
-        db.update_entry(entry_id, expense_data, allow_locked=True)
+        with db.transaction():
+            save_uploaded_files(files, descriptions, entry_id, db)
+            db.update_entry(entry_id, expense_data, allow_locked=True)
         
         return redirect(url_for('ledger.ledger'))
     
@@ -577,18 +577,6 @@ def ledger_report():
     )
 
 
-def _client_filter_sql():
-    """Shared per-client payment/refund filters (see pdf/ledger_report.py).
-
-    Returns (income_condition, refund_condition); both use the statement
-    subquery so payments AND refunds are caught regardless of how the
-    file number was stored (income: source column; refunds: payee name).
-    """
-    stmt_subq = "(SELECT id FROM entries WHERE class = 'statement' AND client_id = ?)"
-    return (f"AND (source = ? OR statement_id IN {stmt_subq})",
-            f"AND statement_id IN {stmt_subq}")
-
-
 @ledger_bp.route('/ledger/report/calculate')
 def calculate_report():
     """Calculate totals for preview without generating PDF."""
@@ -610,14 +598,17 @@ def calculate_report():
     client = db.get_client(client_id) if client_id else None
     if client_id and not client:
         return jsonify({'success': False, 'error': 'Client not found'}), 404
-    income_cond, refund_cond = _client_filter_sql() if client else ('', '')
-    income_params = (client['file_number'], client['id']) if client else ()
-    refund_params = (client['id'],) if client else ()
+    income_cond = refund_cond = ''
+    income_params = refund_params = ()
+    if client:
+        (income_sql, income_params), (refund_sql, refund_params) = \
+            db.client_ledger_filters(client['id'])
+        income_cond, refund_cond = f"AND {income_sql}", f"AND {refund_sql}"
     
     cursor.execute(f"""
         SELECT COALESCE(SUM(total_amount), 0) as total,
                COALESCE(SUM(tax_amount), 0) as tax
-        FROM entries
+        FROM entries e
         WHERE class = 'income' AND ledger_type = 'income'
         AND ledger_date >= ? AND ledger_date <= ?
         {income_cond}
@@ -633,7 +624,7 @@ def calculate_report():
     cursor.execute(f"""
         SELECT COALESCE(SUM(total_amount), 0) as total,
                COALESCE(SUM(tax_amount), 0) as tax
-        FROM entries
+        FROM entries e
         WHERE class = 'expense' AND ledger_type = 'expense'
         AND ledger_date >= ? AND ledger_date <= ?
         {refund_cond}

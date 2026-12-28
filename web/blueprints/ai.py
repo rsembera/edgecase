@@ -362,10 +362,12 @@ def scribe_page(entry_id):
         return "AI Scribe is not available for locked sessions", 403
 
     # Get client info for display
+    from web.blueprints.entries.saving import revision
     client = _db.get_client(entry.get('client_id'))
     
     return render_template('ai_scribe.html',
         entry=entry,
+        revision=revision(entry),
         client=client,
         original_text=entry.get('content', ''),
         actions=get_actions(),
@@ -403,8 +405,18 @@ def scribe_save(entry_id):
     if _db.is_entry_locked(entry_id):
         return jsonify({'error': 'AI Scribe is not available for locked sessions'}), 403
 
+    # The draft may have been changed in the session form since this page
+    # opened; keeping a rewrite of the older text would undo that.
+    from web.blueprints.entries.saving import EditConflict, check_revision
     try:
-        _db.update_entry(entry_id, {'content': new_content})
+        with _db.transaction():
+            check_revision(_db.get_entry(entry_id), data.get('revision'))
+            _db.update_entry(entry_id, {'content': new_content})
         return jsonify({'success': True})
+    except EditConflict:
+        return jsonify({'error': (
+            'The session was changed somewhere else after you opened AI Scribe, '
+            'so this was not saved over it. Copy your text, then open the '
+            'session again.')}), 409
     except Exception as e:
         return jsonify({'error': str(e)}), 500

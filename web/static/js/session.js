@@ -153,7 +153,22 @@ let consultationBase = '0.00';
 let consultationTax = '0.00';
 let consultationTotal = '0.00';
 let consultationDuration = '20';
-let settingsLoaded = false;
+
+/** What fillConsultationFields last put in the fields */
+let consultationFilled = null;
+const consultationInputs = [baseFeeInput, taxRateInput, totalFeeInput, durationInput];
+
+/** Put the consultation settings into the fee and duration fields */
+function fillConsultationFields() {
+    consultationFilled = [consultationBase, consultationTax, consultationTotal, consultationDuration];
+    consultationInputs.forEach((input, i) => { input.value = consultationFilled[i]; });
+}
+
+/** True while the fields still hold what fillConsultationFields put there */
+function consultationFieldsUntouched() {
+    return consultationFilled === null
+        || consultationInputs.every((input, i) => input.value === consultationFilled[i]);
+}
 
 // Load settings immediately
 fetch('/api/practice_info')
@@ -165,29 +180,21 @@ fetch('/api/practice_info')
             consultationTotal = data.info.consultation_fee || '0.00';
             consultationDuration = data.info.consultation_duration || '20';
         }
-        settingsLoaded = true;
-        // Apply if checkbox already checked
-        if (consultationCheckbox.checked) {
-            baseFeeInput.value = consultationBase;
-            taxRateInput.value = consultationTax;
-            totalFeeInput.value = consultationTotal;
-            durationInput.value = consultationDuration;
+        // A new form whose box was ticked before the settings arrived. Never
+        // an existing entry, which shows what was saved, and never over
+        // something typed in the meantime.
+        if (!isEdit && consultationCheckbox.checked && consultationFieldsUntouched()) {
+            fillConsultationFields();
         }
     })
     .catch(error => console.error('Failed to load consultation settings:', error));
 
 consultationCheckbox.addEventListener('change', function() {
-    // Get values from data attributes
-    const isEdit = document.body.dataset.isEdit === 'true';
-    const nextSessionNumber = document.body.dataset.nextSessionNumber || '';
     const serviceInput = document.getElementById('service');
     
     if (this.checked) {
         // Consultation: use settings from database (all three fee fields)
-        baseFeeInput.value = consultationBase;
-        taxRateInput.value = consultationTax;
-        totalFeeInput.value = consultationTotal;
-        durationInput.value = consultationDuration;
+        fillConsultationFields();
         
         // Auto-populate service field with "Consultation"
         if (serviceInput) {
@@ -228,8 +235,17 @@ consultationCheckbox.addEventListener('change', function() {
 // Pro bono checkbox logic
 const proBonoCheckbox = document.getElementById('is_pro_bono');
 
+/** No charge means no fee to type. The server applies the same rule. */
+function lockFeesForProBono() {
+    [baseFeeInput, taxRateInput, totalFeeInput].forEach((input) => {
+        input.readOnly = Boolean(proBonoCheckbox && proBonoCheckbox.checked);
+    });
+}
+lockFeesForProBono();
+
 if (proBonoCheckbox) {
     proBonoCheckbox.addEventListener('change', function() {
+        lockFeesForProBono();
         if (this.checked) {
             // Pro bono: set fees to 0, keep session numbering
             baseFeeInput.value = '0.00';
@@ -260,6 +276,7 @@ if (consultationCheckbox && proBonoCheckbox) {
     consultationCheckbox.addEventListener('change', function() {
         if (this.checked && proBonoCheckbox.checked) {
             proBonoCheckbox.checked = false;
+            lockFeesForProBono();
         }
     });
 }
@@ -586,7 +603,7 @@ document.addEventListener('DOMContentLoaded', function() {
     };
     const disarmUnloadGuard = () => window.removeEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('beforeunload', onBeforeUnload);
-    form.addEventListener('submit', disarmUnloadGuard);
+    form.addEventListener('submit', (e) => { if (!e.defaultPrevented) disarmUnloadGuard(); });
 
     // In-page navigation (Cancel/Back, Prev, Next): custom modal with the
     // destination remembered until the user decides.

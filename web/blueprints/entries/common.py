@@ -10,7 +10,7 @@ import os
 from flask import Blueprint
 
 from core.config import DATA_ROOT
-from core.money import format_currency, money_float
+from core.money import money_float
 
 # Blueprint name MUST stay 'entries' — url_for('entries.<fn>') is used throughout
 # the templates, so the endpoint prefix cannot change.
@@ -57,15 +57,6 @@ def safe_money(value, default=None):
         return default
 
 
-def money_text(amount):
-    """An amount as shown in edit-history lines, in the practice's currency.
-
-    These lines used to hard-code "$", whatever Settings said.
-    """
-    currency = get_db().get_setting('currency', 'CAD')
-    return format_currency(amount, currency, thousands=False)
-
-
 def safe_int(value, default=None):
     """Safely convert form value to int, returning default if invalid."""
     if not value:
@@ -83,27 +74,32 @@ def resolve_attachment_path(filepath):
     return str(DATA_ROOT / filepath)
 
 
+def numbered_sessions(entries):
+    """The sessions that have a number, in order. The one rule for the
+    number shown on a new form, the count on the client file, and the
+    numbers themselves: not consultations, not redacted, and dated."""
+    sessions = [e for e in entries
+                if e.get('class') == 'session'
+                and e.get('session_date')
+                and not e.get('is_consultation')
+                and not e.get('is_redacted')]
+    return sorted(sessions, key=lambda s: (s['session_date'], s['id']))
+
+
+def session_description(number, is_consultation, is_pro_bono):
+    if is_consultation:
+        return 'Consultation'
+    return f"Session {number}" + (" (Pro Bono)" if is_pro_bono else "")
+
+
 def renumber_sessions(client_id):
     """Recalculate session numbers for a client based on chronological order."""
     db = get_db()
-    # Get client to check for session offset
-    client = db.get_client(client_id)
-    offset = client.get('session_offset', 0)
-
-    # Get all non-consultation, non-redacted sessions with dates
-    all_sessions = db.get_client_entries(client_id, 'session')
-    dated_sessions = [s for s in all_sessions
-                      if s.get('session_date')
-                      and not s.get('is_consultation')
-                      and not s.get('is_redacted')]
-
-    # Sort by date, then by ID
-    dated_sessions.sort(key=lambda s: (s['session_date'], s['id']))
-
-    # Renumber sessions starting from (offset + 1)
-    for i, sess in enumerate(dated_sessions, start=offset + 1):
-        if sess['session_number'] != i:
+    offset = db.get_client(client_id).get('session_offset', 0)
+    sessions = numbered_sessions(db.get_client_entries(client_id, 'session'))
+    for number, sess in enumerate(sessions, start=offset + 1):
+        if sess['session_number'] != number:
             db.update_entry(sess['id'], {
-                'session_number': i,
-                'description': f"Session {i}"
+                'session_number': number,
+                'description': session_description(number, False, sess.get('is_pro_bono')),
             }, allow_locked=True)  # System invariant; not user-initiated.

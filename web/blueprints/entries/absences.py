@@ -6,7 +6,37 @@ from datetime import datetime
 
 from flask import render_template, request, redirect, url_for
 from web.utils import get_link_group_fees
-from web.blueprints.entries.common import entries_bp, get_db, safe_float, safe_money, money_text
+from web.blueprints.entries.common import entries_bp, get_db, safe_float, safe_money
+from web.blueprints.entries.saving import SaveRefused, create_entry, revision, save_entry
+
+
+def _day(text, what):
+    """Midnight on a YYYY-MM-DD date, or None if it was left blank."""
+    if not text:
+        return None
+    try:
+        return int(datetime.strptime(text, '%Y-%m-%d').timestamp())
+    except ValueError:
+        # A malformed date is a mistake in the form, not a 500 (CODE_REVIEW L12)
+        raise SaveRefused(f"Invalid date: please enter the {what} date as YYYY-MM-DD.")
+
+
+def _absence_from_form(form, old=None):
+    data = {
+        'description': form['description'],
+        'absence_time': form.get('absence_time', ''),
+        'content': form.get('content', ''),
+    }
+    if old and old.get('statement_id') is not None:
+        # On a statement: what was billed stays as it was billed
+        return {**data, **{field: old.get(field) for field in (
+            'format', 'absence_date', 'base_fee', 'tax_rate', 'fee')}}
+    return {**data,
+            'format': form.get('format', ''),
+            'absence_date': _day(form.get('date'), 'absence'),
+            'base_fee': safe_money(form.get('base_fee'), 0),
+            'tax_rate': safe_float(form.get('tax_rate'), 0),
+            'fee': safe_money(form.get('fee'), 0)}
 
 
 @entries_bp.route('/client/<int:client_id>/absence', methods=['GET', 'POST'])
@@ -20,32 +50,9 @@ def create_absence(client_id):
     client_type = db.get_client_type(client['type_id'])
     
     if request.method == 'POST':
-        absence_date_str = request.form.get('date')
-        absence_date_timestamp = None
-        if absence_date_str:
-            try:
-                date_obj = datetime.strptime(absence_date_str, '%Y-%m-%d')
-            except ValueError:
-                # Malformed date should be a validation error, not a 500 (CODE_REVIEW L12)
-                return "Invalid date: please enter the absence date as YYYY-MM-DD.", 400
-            absence_date_timestamp = int(date_obj.timestamp())
-        
-        absence_data = {
-            'client_id': client_id,
-            'class': 'absence',
-            'description': request.form['description'],
-            'format': request.form.get('format', ''),
-            'absence_date': absence_date_timestamp,
-            'absence_time': request.form.get('absence_time', ''),
-            'base_fee': safe_money(request.form.get('base_fee'), 0),
-            'tax_rate': safe_float(request.form.get('tax_rate'), 0),
-            'fee': safe_money(request.form.get('fee'), 0),
-            'content': request.form.get('content', '')
-        }
-        
-        entry_id = db.add_entry(absence_data)
-        db.lock_entry(entry_id)
-        
+        data = _absence_from_form(request.form)
+        with db.transaction():
+            create_entry(db, {'client_id': client_id, 'class': 'absence', **data})
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form
@@ -101,110 +108,9 @@ def edit_absence(client_id, entry_id):
                                 client_id=client_id, entry_id=entry_id))
     
     if request.method == 'POST':
-        # Get the old absence data for comparison
-        old_absence = absence.copy()
-        
-        # Check if entry is billed (has statement_id) - billing fields cannot be changed
-        is_billed = absence.get('statement_id') is not None
-        
-        # Convert date string to Unix timestamp
-        absence_date_str = request.form.get('date')
-        absence_date_timestamp = None
-        if absence_date_str:
-            try:
-                date_obj = datetime.strptime(absence_date_str, '%Y-%m-%d')
-            except ValueError:
-                # Malformed date should be a validation error, not a 500 (CODE_REVIEW L12)
-                return "Invalid date: please enter the absence date as YYYY-MM-DD.", 400
-            absence_date_timestamp = int(date_obj.timestamp())
-        
-        # Prepare updated absence data - preserve billing fields if billed
-        absence_data = {
-            'description': request.form['description'],
-            'format': old_absence.get('format') if is_billed else request.form.get('format', ''),
-            'absence_date': old_absence.get('absence_date') if is_billed else absence_date_timestamp,
-            'absence_time': request.form.get('absence_time', ''),
-            'base_fee': old_absence.get('base_fee') if is_billed else safe_money(request.form.get('base_fee'), 0),
-            'tax_rate': old_absence.get('tax_rate') if is_billed else safe_float(request.form.get('tax_rate'), 0),
-            'fee': old_absence.get('fee') if is_billed else safe_money(request.form.get('fee'), 0),
-            'content': request.form.get('content', '')
-        }
-        
-        # Check if entry is locked - if so, log changes to edit history
-        if db.is_entry_locked(entry_id):
-            changes = []
-            
-            # Description (with smart word-level diff)
-            if old_absence.get('description') != absence_data.get('description'):
-                from web.utils import generate_content_diff
-                
-                old_desc = old_absence.get('description') or ''
-                new_desc = absence_data.get('description') or ''
-                
-                if old_desc and new_desc:
-                    diff_text = generate_content_diff(old_desc, new_desc, max_length=150)
-                    changes.append(f"Description: {diff_text}")
-                elif old_desc:
-                    changes.append("Description: Cleared")
-                else:
-                    changes.append("Description: Added")
-            
-            # Date
-            if old_absence.get('absence_date') != absence_date_timestamp:
-                old_date = datetime.fromtimestamp(old_absence['absence_date']).strftime('%Y-%m-%d') if old_absence.get('absence_date') else 'None'
-                new_date = datetime.fromtimestamp(absence_date_timestamp).strftime('%Y-%m-%d') if absence_date_timestamp else 'None'
-                changes.append(f"Date: {old_date} → {new_date}")
-            
-            # Time
-            if old_absence.get('absence_time') != absence_data.get('absence_time'):
-                old_time = old_absence.get('absence_time') or 'None'
-                new_time = absence_data.get('absence_time') or 'None'
-                changes.append(f"Time: {old_time} → {new_time}")
-            
-            # Fee breakdown
-            if old_absence.get('base_fee') != absence_data.get('base_fee'):
-                old_base = old_absence.get('base_fee')
-                new_base = absence_data.get('base_fee')
-                old_str = money_text(old_base) if old_base is not None else "None"
-                new_str = money_text(new_base) if new_base is not None else "None"
-                changes.append(f"Base Price: {old_str} → {new_str}")
-            
-            if old_absence.get('tax_rate') != absence_data.get('tax_rate'):
-                old_tax = old_absence.get('tax_rate')
-                new_tax = absence_data.get('tax_rate')
-                old_str = f"{old_tax:.2f}%" if old_tax is not None else "None"
-                new_str = f"{new_tax:.2f}%" if new_tax is not None else "None"
-                changes.append(f"Tax Rate: {old_str} → {new_str}")
-            
-            if old_absence.get('fee') != absence_data.get('fee'):
-                old_fee = old_absence.get('fee')
-                new_fee = absence_data.get('fee')
-                old_str = money_text(old_fee) if old_fee is not None else "None"
-                new_str = money_text(new_fee) if new_fee is not None else "None"
-                changes.append(f"Total Fee: {old_str} → {new_str}")
-            
-            # Content (with smart word-level diff)
-            if old_absence.get('content') != absence_data.get('content'):
-                from web.utils import generate_content_diff
-                
-                old_content = old_absence.get('content') or ''
-                new_content = absence_data.get('content') or ''
-                
-                if old_content and new_content:
-                    diff_text = generate_content_diff(old_content, new_content)
-                    changes.append(f"Content: {diff_text}")
-                elif old_content:
-                    changes.append("Content: Cleared")
-                else:
-                    changes.append("Content: Added")
-            
-            if changes:
-                change_desc = "; ".join(changes)
-                db.add_to_edit_history(entry_id, change_desc)
-        
-        # Save updated absence
-        db.update_entry(entry_id, absence_data, allow_locked=True)
-        
+        with db.transaction():
+            absence = db.get_entry(entry_id)
+            save_entry(db, absence, _absence_from_form(request.form, absence))
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form with existing data
@@ -239,6 +145,7 @@ def edit_absence(client_id, entry_id):
                         client=client,
                         client_type=client_type,
                         entry=absence,
+                        revision=revision(absence),
                         absence_date=absence_date,
                         is_edit=True,
                         is_locked=is_locked,

@@ -147,9 +147,12 @@ def delete_attachment(attachment_id):
     filename = attachment['filename']
     entry_id = attachment['entry_id']
     
-    # Delete from database FIRST (so if this fails, file is still intact)
-    cursor.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
-    conn.commit()
+    # Delete from database FIRST (so if this fails, file is still intact),
+    # together with the history line for any type that supports attachments
+    with db.transaction():
+        conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+        if entry and entry['class'] in ('upload', 'communication', 'item'):
+            db.add_to_edit_history(entry_id, f"Deleted file: {filename}")
     
     # Now delete file from disk (if DB succeeded, safe to remove file)
     try:
@@ -158,11 +161,5 @@ def delete_attachment(attachment_id):
     except OSError as e:
         # Log but don't fail - DB record is already gone, orphan file is acceptable
         print(f"[Attachment] Warning: Could not delete file {filepath}: {e}")
-    
-    # Add to edit history for any entry type that supports attachments
-    if entry and entry['class'] in ('upload', 'communication', 'item'):
-        change_desc = f"Deleted file: {filename}"
-        db.add_to_edit_history(entry_id, change_desc)
-    
     
     return '', 200

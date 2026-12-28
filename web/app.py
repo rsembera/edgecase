@@ -409,6 +409,11 @@ def timestamp_to_date(timestamp):
         return '-'
     return datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
 
+@app.template_filter('earlier_text')
+def earlier_text_filter(edit):
+    from core.db.edit_history import earlier_text
+    return earlier_text(edit)
+
 @app.template_filter('close_tags')
 def close_tags(html_string):
     """Ensure all HTML tags are properly closed to prevent DOM poisoning.

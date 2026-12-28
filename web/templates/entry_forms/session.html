@@ -62,6 +62,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     <form method="post" id="session-entry-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
         
         <!-- Session number display -->
         {% if not is_edit %}
@@ -144,7 +145,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="form-group">
                 <label for="service">Service *</label>
                 <input type="text" id="service" name="service" 
-                    value="{% if is_edit %}{{ session.service }}{% else %}{{ last_service or '' }}{% endif %}" 
+                    value="{% if is_edit %}{{ session.service or '' }}{% else %}{{ last_service or '' }}{% endif %}" 
                     placeholder="e.g., Psychotherapy, Psychoanalysis, Counselling" 
                     required>
                 <p class="help-text">Type of therapeutic service provided (auto-fills from your last session)</p>
@@ -195,7 +196,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <label for="duration">Session Duration (minutes) *</label>
                 <input type="number" id="duration" name="duration" 
                     min="1" required
-                    value="{% if is_edit %}{{ session.duration }}{% else %}50{% endif %}"
+                    value="{% if is_edit %}{{ session.duration or '' }}{% else %}50{% endif %}"
                     placeholder="50" {% if is_billed %}disabled{% endif %}>
             </div>
         </div>

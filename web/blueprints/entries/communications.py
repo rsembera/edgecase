@@ -5,8 +5,20 @@ Extracted from the entries.py split (Step B-I).
 from datetime import datetime
 
 from flask import render_template, request, redirect, url_for
-from web.utils import parse_date_from_form, get_today_date_parts, save_uploaded_files
+from web.utils import parse_date_from_form, get_today_date_parts
 from web.blueprints.entries.common import entries_bp, get_db
+from web.blueprints.entries.saving import create_entry, revision, save_entry
+
+
+def _communication_from_form(form, _old=None):
+    return {
+        'description': form['description'],
+        'comm_recipient': form['recipient'],
+        'comm_type': form['comm_type'],
+        'comm_date': parse_date_from_form(form),
+        'comm_time': form.get('comm_time', ''),
+        'content': form['content'],
+    }
 
 
 @entries_bp.route('/client/<int:client_id>/communication', methods=['GET', 'POST'])
@@ -20,28 +32,9 @@ def create_communication(client_id):
     client_type = db.get_client_type(client['type_id'])
     
     if request.method == 'POST':
-        comm_date_timestamp = parse_date_from_form(request.form)
-        
-        comm_data = {
-            'client_id': client_id,
-            'class': 'communication',
-            'description': request.form['description'],
-            'comm_recipient': request.form['recipient'],
-            'comm_type': request.form['comm_type'],
-            'comm_date': comm_date_timestamp,
-            'comm_time': request.form.get('comm_time', ''),
-            'content': request.form['content']
-        }
-        
-        entry_id = db.add_entry(comm_data)
-        
-        # Handle file uploads
-        files = request.files.getlist('files[]')
-        descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db, client_id)
-        
-        db.lock_entry(entry_id)
-        
+        data = _communication_from_form(request.form)
+        with db.transaction():
+            create_entry(db, {'client_id': client_id, 'class': 'communication', **data}, files=request.files.getlist('files[]'))
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form
@@ -75,91 +68,10 @@ def edit_communication(client_id, entry_id):
                                 client_id=client_id, entry_id=entry_id))
     
     if request.method == 'POST':
-        # Get the old communication data for comparison
-        old_comm = communication.copy()
-        
-        comm_date_timestamp = parse_date_from_form(request.form)
-        
-        # Prepare updated communication data
-        comm_data = {
-            'description': request.form['description'],
-            'comm_recipient': request.form['recipient'],
-            'comm_type': request.form['comm_type'],
-            'comm_date': comm_date_timestamp,
-            'comm_time': request.form.get('comm_time', ''),
-            'content': request.form['content']
-        }
-        
-        # Check if entry is locked - if so, log changes to edit history
-        if db.is_entry_locked(entry_id):
-            changes = []
-            
-            # Description (with smart word-level diff)
-            if old_comm.get('description') != comm_data.get('description'):
-                from web.utils import generate_content_diff
-                
-                old_desc = old_comm.get('description') or ''
-                new_desc = comm_data.get('description') or ''
-                
-                if old_desc and new_desc:
-                    diff_text = generate_content_diff(old_desc, new_desc, max_length=150)
-                    changes.append(f"Description: {diff_text}")
-                elif old_desc:
-                    changes.append("Description: Cleared")
-                else:
-                    changes.append("Description: Added")
-            
-            # Recipient
-            if old_comm.get('comm_recipient') != comm_data.get('comm_recipient'):
-                changes.append(f"Recipient: {old_comm.get('comm_recipient')} → {comm_data.get('comm_recipient')}")
-            
-            # Type
-            if old_comm.get('comm_type') != comm_data.get('comm_type'):
-                changes.append(f"Type: {old_comm.get('comm_type')} → {comm_data.get('comm_type')}")
-            
-            # Date - compare just the date portion, not full timestamp
-            old_date_str = datetime.fromtimestamp(old_comm['comm_date']).strftime('%Y-%m-%d') if old_comm.get('comm_date') else 'None'
-            new_date_str = datetime.fromtimestamp(comm_date_timestamp).strftime('%Y-%m-%d') if comm_date_timestamp else 'None'
-            if old_date_str != new_date_str:
-                changes.append(f"Date: {old_date_str} → {new_date_str}")
-            
-            # Time
-            if old_comm.get('comm_time') != comm_data.get('comm_time'):
-                old_time = old_comm.get('comm_time') or 'None'
-                new_time = comm_data.get('comm_time') or 'None'
-                changes.append(f"Time: {old_time} → {new_time}")
-            
-            # Content (with smart word-level diff) - normalize line endings
-            old_content_normalized = (old_comm.get('content') or '').replace('\r\n', '\n').strip()
-            new_content_normalized = (comm_data.get('content') or '').replace('\r\n', '\n').strip()
-            if old_content_normalized != new_content_normalized:
-                from web.utils import generate_content_diff
-                
-                if old_content_normalized and new_content_normalized:
-                    diff_text = generate_content_diff(old_content_normalized, new_content_normalized)
-                    changes.append(f"Content: {diff_text}")
-                elif old_content_normalized:
-                    changes.append("Content: Cleared")
-                else:
-                    changes.append("Content: Added")
-            
-            if changes:
-                change_desc = "; ".join(changes)
-                db.add_to_edit_history(entry_id, change_desc)
-        
-        # Handle file uploads
-        files = request.files.getlist('files[]')
-        descriptions = request.form.getlist('file_descriptions[]')
-        added_files = save_uploaded_files(files, descriptions, entry_id, db, client_id)
-        
-        # Track file additions in edit history
-        if added_files and db.is_entry_locked(entry_id):
-            file_list = ', '.join(added_files)
-            db.add_to_edit_history(entry_id, f"Added files: {file_list}")
-        
-        # Update the existing communication
-        db.update_entry(entry_id, comm_data, allow_locked=True)
-        
+        with db.transaction():
+            communication = db.get_entry(entry_id)
+            save_entry(db, communication, _communication_from_form(request.form, communication),
+                       files=request.files.getlist('files[]'), client_id=client_id)
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form with existing data
@@ -206,6 +118,7 @@ def edit_communication(client_id, entry_id):
                         client=client,
                         client_type=client_type,
                         entry=communication,
+                        revision=revision(communication),
                         attachments=attachments, 
                         comm_year=comm_year,
                         comm_month=comm_month,

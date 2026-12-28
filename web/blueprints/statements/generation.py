@@ -7,7 +7,8 @@ from datetime import datetime
 import calendar
 import time
 from core.money import money_float, to_cents
-from core.billing import compute_statement_totals, split_guardian_amounts
+from core.billing import (compute_statement_totals, entry_fee, item_shares_problem,
+                          split_guardian_amounts)
 from web.blueprints.statements.common import statements_bp, get_db
 
 
@@ -321,6 +322,18 @@ def generate_statements():
         split_portions = None
         if profile and profile.get('is_minor') and profile.get('guardian1_name'):
             split_portions = split_guardian_amounts(entries, profile, total)
+            # An item repriced before 2026-12-28 can hold shares that no
+            # longer add up to its price. Bill nobody a wrong amount.
+            if sum((to_cents(amt) for _, amt in split_portions), 0) != to_cents(total):
+                conn.rollback()
+                wrong = [e['description'] for e in entries if e['class'] == 'item'
+                         and item_shares_problem(entry_fee(e), e['guardian1_amount'],
+                                                 e['guardian2_amount'])]
+                return jsonify({'success': False, 'error': (
+                    f"No statements were generated. For {client_name}, the "
+                    f"guardians' shares don't add up to the price of: "
+                    f"{', '.join(wrong) or 'an item'}. Open the item, correct "
+                    f"the split, and try again.")}), 400
             negative = [amt for _, amt in split_portions if to_cents(amt) < 0]
             if negative:
                 skipped.append({

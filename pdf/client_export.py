@@ -224,6 +224,14 @@ def format_edit_history(edit_history_json, styles):
             # Try to create paragraph with formatting
             try:
                 elements.append(Paragraph(edit_text, styles['EditHistory']))
+                # The line above shortens long notes; the record doesn't
+                from xml.sax.saxutils import escape
+                from core.db.edit_history import earlier_text
+                for label, text in earlier_text(edit):
+                    elements.append(Paragraph(
+                        f"<i>{escape(label)} before this change:</i>", styles['EditHistory']))
+                    for part in text.strip().split('\n'):
+                        elements.append(Paragraph(escape(part) or '&nbsp;', styles['EditHistory']))
             except:
                 # If HTML parsing fails, escape ALL angle brackets and try again
                 plain_text = edit_text.replace('<', '&lt;').replace('>', '&gt;')

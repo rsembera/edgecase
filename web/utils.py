@@ -416,10 +416,18 @@ def _word_level_diff_with_context(old_words, new_words, max_length=None):
     return result
 
 
+class AttachmentError(IOError):
+    """A file could not be saved, so nothing in the same save was."""
+
+
 def save_uploaded_files(files, descriptions, entry_id, db, client_id=None):
     """
-    Save uploaded files and create attachment records.
+    Save uploaded files and create attachment records, all of them or none.
     Used by both client entries and ledger entries.
+
+    Files are removed again if the save they are part of fails. A power cut
+    between writing a file and the commit can leave an encrypted file no
+    record points to, never a record without its file.
     
     Args:
         files: List of FileStorage objects from request.files.getlist('files[]')
@@ -431,59 +439,47 @@ def save_uploaded_files(files, descriptions, entry_id, db, client_id=None):
     Returns:
         list: Filenames of saved files (empty list if no files)
     """
-    if not files or not files[0].filename:
+    # The form always ends with an empty row and may start with one. Each
+    # file keeps the description from its own row.
+    chosen = [(file, descriptions[i] if i < len(descriptions) else '')
+              for i, file in enumerate(files or []) if file and file.filename]
+    if not chosen:
         return []
-    
-    # Determine upload directory based on entry type
-    if client_id:
-        upload_dir = ATTACHMENTS_DIR / str(client_id) / str(entry_id)
-    else:
-        upload_dir = ATTACHMENTS_DIR / 'ledger' / str(entry_id)
-    
+
+    owner = str(client_id) if client_id else 'ledger'
+    upload_dir = ATTACHMENTS_DIR / owner / str(entry_id)
     os.makedirs(upload_dir, exist_ok=True)
-    
+
+    def discard(path):
+        path.unlink(missing_ok=True)
+        try:
+            upload_dir.rmdir()
+        except OSError:
+            pass  # other files are in it
+
     saved_files = []
-    for i, file in enumerate(files):
-        if file and file.filename:
+    with db.transaction():
+        for file, description in chosen:
             # Keep original filename for display/download
             original_filename = secure_filename(file.filename)
-            
+
             # Use UUID for stored filename (privacy: no client info in filesystem)
-            stored_filename = f"{uuid.uuid4()}.enc"
-            filepath = os.path.join(upload_dir, stored_filename)
-            
-            # Save file to disk and encrypt
+            path = upload_dir / f"{uuid.uuid4()}.enc"
+            db.on_failure(lambda path=path: discard(path))
             try:
-                file.save(filepath)
-                
+                file.save(str(path))
                 if db.password:
-                    encrypt_file(filepath, db.password)
-            except (IOError, OSError) as e:
-                # Clean up partial file if it exists
-                if os.path.exists(filepath):
-                    try:
-                        os.remove(filepath)
-                    except OSError:
-                        pass
-                raise IOError(f"Failed to save file '{original_filename}': {e}")
-            
-            filesize = os.path.getsize(filepath)
-            
-            # Get description (use filename if not provided)
-            description = descriptions[i] if i < len(descriptions) and descriptions[i] else original_filename
-            
-            # Store relative path (from data root) for portability
-            relative_filepath = str(Path(filepath).relative_to(DATA_ROOT))
-            
-            # Save attachment record to database
-            conn = db.connect()
-            cursor = conn.cursor()
-            cursor.execute("""
+                    encrypt_file(str(path), db.password)
+            except OSError as e:
+                raise AttachmentError(
+                    f"The file '{original_filename}' could not be saved ({e}).") from e
+
+            db.connect().execute("""
                 INSERT INTO attachments (entry_id, filename, description, filepath, filesize, uploaded_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (entry_id, original_filename, description, relative_filepath, filesize, int(time.time())))
-            conn.commit()
-            
+            """, (entry_id, original_filename, description or original_filename,
+                  # Relative to the data root, for portability
+                  str(path.relative_to(DATA_ROOT)), path.stat().st_size, int(time.time())))
             saved_files.append(original_filename)
-    
+
     return saved_files

@@ -3,12 +3,54 @@
 Extracted from the entries.py split (Step B-I).
 """
 from datetime import datetime
-import time
 
 from flask import render_template, request, redirect, url_for
-from core.money import money_float
-from web.utils import get_today_date_parts, save_uploaded_files
-from web.blueprints.entries.common import entries_bp, get_db, safe_float, safe_money, money_text
+from core.billing import item_shares_problem
+from web.utils import get_today_date_parts
+from web.blueprints.entries.common import entries_bp, get_db, safe_float, safe_money
+from web.blueprints.entries.saving import SaveRefused, create_entry, revision, save_entry
+
+
+def _day(text, what):
+    """Midnight on a YYYY-MM-DD date, or None if it was left blank."""
+    if not text:
+        return None
+    try:
+        return int(datetime.strptime(text, '%Y-%m-%d').timestamp())
+    except ValueError:
+        # A malformed date is a mistake in the form, not a 500 (CODE_REVIEW L12)
+        raise SaveRefused(f"Invalid date: please enter the {what} date as YYYY-MM-DD.")
+
+
+def _item_from_form(form, old=None):
+    data = {
+        'description': form['description'],
+        'item_time': form.get('item_time') or None,
+        'content': form.get('content') or None,
+    }
+    if old and old.get('statement_id') is not None:
+        # On a statement: what was billed stays as it was billed
+        return {**data, **{field: old.get(field) for field in (
+            'item_date', 'base_price', 'tax_rate', 'fee',
+            'guardian1_amount', 'guardian2_amount')}}
+    data.update({
+        'item_date': _day(form.get('item_date'), 'item'),
+        'base_price': safe_money(form.get('base_price'), 0),
+        'tax_rate': safe_float(form.get('tax_rate'), 0),
+        'fee': safe_money(form.get('fee'), 0),
+    })
+    if 'guardian1_amount' in form or 'guardian2_amount' in form:
+        shares = [safe_money((form.get(f'guardian{n}_amount') or '').strip()) for n in (1, 2)]
+        problem = item_shares_problem(data['fee'], *shares)
+        if problem:
+            raise SaveRefused(problem)
+        data['guardian1_amount'], data['guardian2_amount'] = shares
+    elif old and item_shares_problem(data['fee'], old.get('guardian1_amount'),
+                                     old.get('guardian2_amount')):
+        # The form has no split (there is one payer now), and the old one no
+        # longer fits the price
+        data['guardian1_amount'] = data['guardian2_amount'] = None
+    return data
 
 
 @entries_bp.route('/client/<int:client_id>/item', methods=['GET', 'POST'])
@@ -23,51 +65,9 @@ def create_item(client_id):
     profile = db.get_profile_entry(client_id)
     
     if request.method == 'POST':
-        item_date_str = request.form.get('item_date')
-        item_date_timestamp = None
-        if item_date_str:
-            try:
-                item_date_timestamp = int(datetime.strptime(item_date_str, '%Y-%m-%d').timestamp())
-            except ValueError:
-                # Malformed date should be a validation error, not a 500 (CODE_REVIEW L12)
-                return "Invalid date: please enter the item date as YYYY-MM-DD.", 400
-        
-        # Parse guardian amounts if provided
-        g1_amount = request.form.get('guardian1_amount')
-        g2_amount = request.form.get('guardian2_amount')
-        
-        # Parse guardian amounts - check for empty strings
-        g1_parsed = money_float(g1_amount) if g1_amount and g1_amount.strip() else None
-        g2_parsed = money_float(g2_amount) if g2_amount and g2_amount.strip() else None
-        
-        item_data = {
-            'client_id': client_id,
-            'class': 'item',
-            'created_at': int(time.time()),
-            'modified_at': int(time.time()),
-            
-            'description': request.form['description'],
-            'item_date': item_date_timestamp,
-            'item_time': request.form.get('item_time') or None,
-            'base_price': safe_money(request.form.get('base_price'), 0),
-            'tax_rate': safe_float(request.form.get('tax_rate'), 0),
-            'fee': safe_money(request.form.get('fee'), 0),
-
-            'guardian1_amount': g1_parsed,
-            'guardian2_amount': g2_parsed,
-            
-            'content': request.form.get('content') or None,
-        }
-        
-        entry_id = db.add_entry(item_data)
-        
-        # Handle file uploads
-        files = request.files.getlist('files[]')
-        descriptions = request.form.getlist('file_descriptions[]')
-        save_uploaded_files(files, descriptions, entry_id, db, client_id)
-        
-        db.lock_entry(entry_id)
-        
+        data = _item_from_form(request.form)
+        with db.transaction():
+            create_entry(db, {'client_id': client_id, 'class': 'item', **data}, files=request.files.getlist('files[]'))
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form
@@ -103,125 +103,10 @@ def edit_item(client_id, entry_id):
                                 client_id=client_id, entry_id=entry_id))
     
     if request.method == 'POST':
-        # Get the old item data for comparison
-        old_item = item.copy()
-        
-        # Check if entry is billed (has statement_id) - billing fields cannot be changed
-        is_billed = item.get('statement_id') is not None
-        
-        # Convert date string to Unix timestamp (optional for items)
-        item_date_str = request.form.get('item_date')
-        item_date_timestamp = None
-        if item_date_str:
-            try:
-                date_obj = datetime.strptime(item_date_str, '%Y-%m-%d')
-            except ValueError:
-                # Malformed date should be a validation error, not a 500 (CODE_REVIEW L12)
-                return "Invalid date: please enter the item date as YYYY-MM-DD.", 400
-            item_date_timestamp = int(date_obj.timestamp())
-        
-        # Parse guardian amounts if provided
-        g1_amount = request.form.get('guardian1_amount')
-        g2_amount = request.form.get('guardian2_amount')
-        
-        # Prepare updated item data - preserve billing fields if billed
-        item_data = {
-            'description': request.form['description'],
-            'item_date': old_item.get('item_date') if is_billed else item_date_timestamp,
-            'item_time': request.form.get('item_time', ''),
-            'base_price': old_item.get('base_price') if is_billed else safe_money(request.form.get('base_price')),
-            'tax_rate': old_item.get('tax_rate') if is_billed else safe_float(request.form.get('tax_rate'), 0),
-            'fee': old_item.get('fee') if is_billed else safe_money(request.form.get('fee'), 0),
-            'guardian1_amount': old_item.get('guardian1_amount') if is_billed else safe_money(g1_amount),
-            'guardian2_amount': old_item.get('guardian2_amount') if is_billed else safe_money(g2_amount),
-            'content': request.form.get('content', '')
-        }
-        
-        # Check if entry is locked - if so, log changes to edit history
-        if db.is_entry_locked(entry_id):
-            changes = []
-            
-            # Description (with smart word-level diff)
-            if old_item.get('description') != item_data.get('description'):
-                from web.utils import generate_content_diff
-                
-                old_desc = old_item.get('description') or ''
-                new_desc = item_data.get('description') or ''
-                
-                if old_desc and new_desc:
-                    diff_text = generate_content_diff(old_desc, new_desc, max_length=150)
-                    changes.append(f"Description: {diff_text}")
-                elif old_desc:
-                    changes.append("Description: Cleared")
-                else:
-                    changes.append("Description: Added")
-            
-            # Date
-            if old_item.get('item_date') != item_date_timestamp:
-                old_date = datetime.fromtimestamp(old_item['item_date']).strftime('%Y-%m-%d') if old_item.get('item_date') else 'None'
-                new_date = datetime.fromtimestamp(item_date_timestamp).strftime('%Y-%m-%d') if item_date_timestamp else 'None'
-                changes.append(f"Date: {old_date} → {new_date}")
-            
-            # Time
-            if old_item.get('item_time') != item_data.get('item_time'):
-                old_time = old_item.get('item_time') or 'None'
-                new_time = item_data.get('item_time') or 'None'
-                changes.append(f"Time: {old_time} → {new_time}")
-            
-            # Fee breakdown
-            if old_item.get('base_price') != item_data.get('base_price'):
-                old_base = old_item.get('base_price')
-                new_base = item_data.get('base_price')
-                old_str = money_text(old_base) if old_base is not None else "None"
-                new_str = money_text(new_base) if new_base is not None else "None"
-                changes.append(f"Base Price: {old_str} → {new_str}")
-            
-            if old_item.get('tax_rate') != item_data.get('tax_rate'):
-                old_tax = old_item.get('tax_rate')
-                new_tax = item_data.get('tax_rate')
-                old_str = f"{old_tax:.2f}%" if old_tax is not None else "None"
-                new_str = f"{new_tax:.2f}%" if new_tax is not None else "None"
-                changes.append(f"Tax Rate: {old_str} → {new_str}")
-            
-            if old_item.get('fee') != item_data.get('fee'):
-                old_fee = old_item.get('fee')
-                new_fee = item_data.get('fee')
-                old_str = money_text(old_fee) if old_fee is not None else "None"
-                new_str = money_text(new_fee) if new_fee is not None else "None"
-                changes.append(f"Total Fee: {old_str} → {new_str}")
-            
-            # Content (with smart word-level diff)
-            if old_item.get('content') != item_data.get('content'):
-                from web.utils import generate_content_diff
-                
-                old_content = old_item.get('content') or ''
-                new_content = item_data.get('content') or ''
-                
-                if old_content and new_content:
-                    diff_text = generate_content_diff(old_content, new_content)
-                    changes.append(f"Content: {diff_text}")
-                elif old_content:
-                    changes.append("Content: Cleared")
-                else:
-                    changes.append("Content: Added")
-            
-            if changes:
-                change_desc = "; ".join(changes)
-                db.add_to_edit_history(entry_id, change_desc)
-        
-        # Save updated item
-        db.update_entry(entry_id, item_data, allow_locked=True)
-        
-        # Handle file uploads
-        files = request.files.getlist('files[]')
-        descriptions = request.form.getlist('file_descriptions[]')
-        added_files = save_uploaded_files(files, descriptions, entry_id, db, client_id)
-        
-        # Track file additions in edit history
-        if added_files and db.is_entry_locked(entry_id):
-            file_list = ', '.join(added_files)
-            db.add_to_edit_history(entry_id, f"Added files: {file_list}")
-        
+        with db.transaction():
+            item = db.get_entry(entry_id)
+            save_entry(db, item, _item_from_form(request.form, item),
+                       files=request.files.getlist('files[]'), client_id=client_id)
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form with existing data
@@ -240,6 +125,7 @@ def edit_item(client_id, entry_id):
                          client_type=client_type,
                          profile=profile,
                          entry=item,
+                         revision=revision(item),
                          item_date=item_date,
                          is_edit=True,
                          is_locked=is_locked,

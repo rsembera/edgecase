@@ -35,6 +35,24 @@ def sanitize_history_html(text):
 
 
 
+def earlier_text(edit):
+    """The replaced text of an edit worth showing in full: (label, text)
+    for each changed field whose earlier value is long, or has more than
+    one line, or was removed altogether, or that the line doesn't give."""
+    shown = []
+    for change in edit.get('previous') or []:
+        value = change.get('value')
+        if not isinstance(value, str) or not value.strip():
+            continue
+        line = edit.get('description') or ''
+        missing = (f"{change.get('label')}: Cleared" in line
+                   or f"{change.get('label')}: " not in line)
+        if missing or len(value) > 60 or '\n' in value.strip():
+            shown.append((change.get('label') or 'Earlier text',
+                          value.replace('\r\n', '\n')))
+    return shown
+
+
 class EditHistoryMixin:
 
     
@@ -49,7 +67,7 @@ class EditHistoryMixin:
             WHERE id = ?
         """, (int(time.time()), entry_id))
         
-        conn.commit()
+        self.commit()
 
     def is_entry_locked(self, entry_id):
         """Check if an entry is locked."""
@@ -61,8 +79,13 @@ class EditHistoryMixin:
         
         return result[0] == 1 if result else False
 
-    def add_to_edit_history(self, entry_id, change_description):
-        """Add an edit to the entry's history."""
+    def add_to_edit_history(self, entry_id, change_description, previous=None):
+        """Add an edit to the entry's history.
+
+        The description is for reading, and shortens long notes. `previous`
+        is the record: [{'field', 'label', 'value'}] with each changed
+        field's earlier value complete, so any past version can be read.
+        """
         
         conn = self.connect()
         cursor = conn.cursor()
@@ -76,7 +99,8 @@ class EditHistoryMixin:
         # Add new edit
         history.append({
             'timestamp': int(time.time()),
-            'description': change_description
+            'description': change_description,
+            **({'previous': previous} if previous else {})
         })
         
         # Save back
@@ -86,7 +110,7 @@ class EditHistoryMixin:
             WHERE id = ?
         """, (json.dumps(history), int(time.time()), entry_id))
         
-        conn.commit()
+        self.commit()
 
     def get_edit_history(self, entry_id):
         """Get the edit history for an entry."""

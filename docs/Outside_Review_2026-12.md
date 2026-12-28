@@ -7,6 +7,9 @@ delivered; what was done about each finding is in `CHANGELOG.md`.
 2026-12-28.** On D1's open question, older backups whose order can only be
 worked out from their dates are still offered, with the existing warning.
 
+**Part 2, editing and locked entries: all 19 defects and the design concern
+reproduced and fixed on 2026-12-28.** The report follows Part 1.
+
 ---
 
 # EdgeCase Equalizer · Backup and restore review
@@ -237,3 +240,245 @@ python -m pytest -p no:cacheprovider -q /path/to/test_edgecase_backup_139a085.py
 **Read.** The brief and twelve rules, security overview, relevant architecture, history and prior review sections, backup changes since v2.0.4, backup selection, verification, manifests, retention, safety copies, staging and completion, recovery discovery, manual and automatic call sites, reset and the rotation backup precheck. I traced browser logout, timeout, CLI exit and desktop close to the shared helper. I checked the restore prompts and pending-state UI in source.
 
 **Not reached.** No packaged installer, interactive browser or desktop window, actual cloud sync, power cut, live disk exhaustion, Windows or Linux run. No full test suite, general security assessment, independent review of the other applications, or end-to-end migration or rotation. This checkpoint stops before the wider editing, locked-entry, privacy, billing and AirLock design reviews. The separate AirLock server is excluded.
+
+---
+
+# EdgeCase Equalizer · Editing and locked entries
+
+28 December 2026 · Part 1, second checkpoint · `139a085093242243d1bae86de08fb86e8c06bab1`
+
+**Hold the release.** A clinician can correct a session note and its risk assessment, then unknowingly undo both by updating mood in another open copy. A locked session records this as a deliberate amendment. A draft loses the correction without a trace in its history.
+
+**19 defects — 11 High, 7 Medium, 1 Low.** One additional design concern is separate. Multiple test cases cover some findings. High includes wrong amounts and loss or record damage that needs a second editor, a write failure or another unusual sequence. I treated missing defaults, inaccurate summaries and recoverable changes with the prior value still recorded as Medium. I did not establish a Critical case under that interpretation.
+
+**What changed since v2.0.4.** I ran identical checks against both commits. One additional failure on this build isolates a false Upload amendment when the only new file fails to save (finding 3). The other 33 failing cases also failed on the tag. That includes the design check. Some details changed even when both builds failed. The new upload lock correctly enables history on normal saves, but the history can now commit before an edit succeeds.
+
+**Fix first.** Make each save one operation, including its amendment, lock state and file references. Give each editor a revision to compare at save time. Before generating bills, reconcile every payer amount with the statement total and keep payment ownership independent of editable file numbers.
+
+## Defects
+
+Each finding below was reproduced at the named commit. Paths are relative to its root. The companion tests describe desired behaviour and fail on this build. JavaScript checks ran in Node with simulated form elements. Browser-specific behaviour is labelled separately.
+
+### 1. High · An older editor silently undoes newer clinical changes
+
+**Where** — `web/blueprints/entries/sessions.py:175–189, 205–227, 247–263, 342–369`, `web/blueprints/ai.py:385–408`, `core/db/entries.py:153–176`.
+
+**Evidence — `test_two_open_editors`** (draft, locked, Scribe). Open the same session twice. Save “Updated plan” with risk changed from “none” to “ideation”. In the older form change only mood. Both ordinary saves succeed, leaving “First note” and risk “none”. The locked history records both changes in reverse. The draft has no history. Keeping an older Scribe result also replaced the newer draft text, although the risk field survived that path. No simultaneous requests or timing tricks were needed.
+
+**Fix.** Include the loaded revision in the form and Scribe save. Compare and increment it in the same database operation as the edit. On conflict keep the user's text available and show both versions. A timestamp rounded to seconds cannot distinguish every save.
+
+### 2. High · A failed session save can finalize the old draft or record a fictitious amendment
+
+**Where** — `web/blueprints/entries/sessions.py:256–263, 357–369`, `core/db/edit_history.py:41–52, 64–89`, `core/db/entries.py:168–176`, `web/app.py:306–332`.
+
+**Evidence — `test_failed_note_write_is_atomic`** (finalize, amend). A temporary database trigger rejected the content update. Reading from another connection showed the old draft had become locked. On an already locked session the text still said “First note” while the history said it had been revised. Request cleanup cannot undo an earlier commit.
+
+**Fix.** Let one transaction own the read, content change, history and lock. Remove independent commits from the helpers used inside that transaction. Check the saved revision before changing anything.
+
+### 3. High · A failed attachment save leaves part of the entry committed
+
+**Where** — `web/utils.py:445–489`, `core/db/entries.py:78–82`, `web/blueprints/entries/communications.py:36–43, 146–161`, `items.py:62–69, 208–223` and `uploads.py:35–45, 126–145` in that same directory.
+
+**Evidence — `test_multifile_creation`, `test_multifile_amendment`, `test_upload_failed_first_file_leaves_no_amendment`.** Force a file-write error on the second of two attachments. All three create routes leave an unlocked row and the first attachment. On edit, Communication and Upload keep the old text with history claiming the new text. Item keeps the new text. All three retain the first file without the expected file-addition history.
+
+The final test isolates the new regression. Start with an Upload saying “Reviewed”. Enter “Correction” and fail the only new file. An independent read on this commit found “Reviewed” and a committed history line changing it to “Correction”. The tag kept “Reviewed” with no false amendment, because new uploads then remained unlocked.
+
+**Fix.** Stage all files before publishing references. Commit the parent entry, file rows, history and lock together. Clean up staged files on failure and handle a restart between file placement and database commit. Keep the new upload lock.
+
+### 4. High · A rejected file-number change still commits other profile edits
+
+**Where** — `web/blueprints/entries/profile.py:94–100, 127–128, 318–358`, `core/db/clients.py:163–201`, `core/database.py:262`.
+
+**Evidence — `test_duplicate_number_keeps_profile_consistent`.** Change E01's email and accidentally enter E02, which already exists. The response is HTTP 500. E01 keeps its number, but the new email, lock and history survive. The history claims the number changed to E02. The application logged a rollback.
+
+**Fix.** Validate the proposed number first. Keep the uniqueness constraint and handle a collision as a form error. Commit client, profile, provider, wait-list and history changes together.
+
+### 5. High · Reusing an edited file number puts one payment on two clients' records
+
+**Where** — `web/templates/entry_forms/profile.html:95–97`, `web/blueprints/entries/profile.py:342–347`, `core/db/clients.py:49–61`, `core/file_numbers.py:61–69`, `pdf/ledger_report.py:82–102`.
+
+**Evidence — `test_renumber_preserves_payment_ownership`.** Record $137 for E01 against its statement, renumber that client E03 in Profile, then use Add Client to create another E01. I generated and read both Payment Record PDFs. Each reported the same $137. The second client had made no payment. The allocation identifies the original client, but the old source string independently matches the new one. No PDF was sent.
+
+**Fix.** Prefer explicit client and allocation relationships. Restrict legacy text matching to records without a reliable owner. Reserve former numbers while historical material refers to them, including during profile edits. Flag ambiguous old matches for review.
+
+### 6. High · Repricing an item can leave more due than the statement total
+
+**Where** — `web/static/js/item.js:177–198`, `web/blueprints/entries/items.py:123–138, 212–213`, `core/billing.py:86–90, 107–116`, `web/blueprints/statements/generation.py:289–291, 321–333, 360–374`.
+
+**Evidence — `test_item_reprice`.** Create a $100 item split $50/$50. Edit the fee to $60. The edit script leaves the split alone and the server accepts it. Generating the statement produced a $60 total and two $50 amounts due. Explicitly changing the shares to $30/$30 worked.
+
+**Fix.** Prompt for a new split on repricing. Validate exact cents on every save and independently require all payer amounts to sum to the total before generating a statement.
+
+### 7. High · An unrelated note edit changes who pays for an item
+
+**Where** — `web/templates/entry_forms/item.html:118–139`, `web/blueprints/entries/items.py:123–137`, `core/billing.py:86–96`.
+
+**Evidence — `test_zero_item_share_survives_edit`.** On a 50/50 profile, assign a $100 item entirely to guardian 2. The saved zero for guardian 1 renders as blank. Resubmit the rendered values with only a note change. The blank becomes null, so the statement uses the profile split and charges each guardian $50.
+
+**Fix.** Render an explicit zero as 0.00. Treat two blank amounts as an intentional return to the profile default. Reject incomplete pairs and record any change in allocation.
+
+### 8. High · A zero-percent guardian can receive the entire charge
+
+**Where** — `web/templates/entry_forms/profile.html:430–437, 489–494`, `web/blueprints/entries/profile.py:80–91`, `core/billing.py:72–80, 91–105`.
+
+**Evidence — `test_zero_profile_share`.** A two-guardian profile stores 0% for the first guardian and 100% for the second. Generating a $100 session statement produced a single $100 portion for guardian 1. The percentage calculation substitutes 100 for zero. A 60/40 control generated the expected portions.
+
+**Fix.** Apply defaults only to missing values. Preserve valid zeros through profile and item rendering, calculation and statement generation. Test both 0/100 and 100/0.
+
+### 9. High · A configured paid consultation saves at zero
+
+**Where** — `docs/Architecture_Decisions.md:217–232`, `web/templates/settings.html:773–805`, `web/static/js/session.js:159–175, 185–195`, `web/blueprints/entries/sessions.py:57–63, 229–237`.
+
+**Evidence — `test_configured_consultation_fee`** (new, converted). Configure $40 and confirm the practice settings response returns $40. Both forms submit $40 with Consultation selected. Creation and conversion each store a zero fee and show zero unbilled. The documented fee source and Settings support paid consultations. The older test at `tests/test_edgecase.py:266–284` seeds a free consultation directly.
+
+**Fix.** Honour the displayed consultation fee, including an intentional zero. If all consultations should be free, remove the paid option and show that rule before saving.
+
+### 10. High · A pro bono session can enter the unbilled balance
+
+**Where** — `web/templates/entry_forms/session.html:95–96, 165–186`, `web/static/js/session.js:231–243`, `web/blueprints/entries/sessions.py:57–76, 238–242`, `core/db/clients.py:402–417`.
+
+**Evidence — `test_pro_bono_creation_matches_edit`.** The checkbox clears fees but leaves the inputs editable. Submit a new pro bono session with $100 entered after checking it. The balance becomes $100. Edit just the note and the balance falls to zero. This requires a nonzero fee after the checkbox change.
+
+**Fix.** Share the zero-fee rule across creation, draft, finalization and amendment. Disable incompatible fee inputs and flag existing inconsistent records for review.
+
+### 11. High · An empty first file field silently drops later selections
+
+**Where** — `web/static/js/file-upload.js:25–39, 47–63`, `web/utils.py:433–447`, `web/templates/entry_forms/communication.html:157–160`, `item.html:207–210` and `upload.html:129–133` in the same directory.
+
+**Evidence — `test_empty_first_picker`.** Submit an edit with an empty first file field and a selected file in the second. Communication, Item and Upload all return the usual success redirect with no new attachment. The common order of two files followed by an empty row works. I reproduced the multipart input at the route. Whether cancelling a replacement selection clears the first picker depends on the browser. The original source file is unaffected.
+
+**Fix.** Skip empty rows individually, preserving each description's original index. Report the number saved and warn when it differs from the selection.
+
+### 12. Medium · Correcting a consultation note can change its duration
+
+**Where** — `web/templates/entry_forms/session.html:195–199`, `web/static/js/session.js:8–10, 159–175`, `web/blueprints/entries/sessions.py:212, 291–293`.
+
+**Evidence — `test_consultation_note_preserves_duration`.** Open a saved 35-minute consultation with a 20-minute practice default. The real template renders 35. Running the settings callback in Node changes it to 20. A note correction submitted with that value stores 20, and the history records both changes. The previous duration is recoverable there.
+
+**Fix.** Populate defaults on new forms or an explicit switch to consultation. Ignore a late response if the user has edited the fields or an existing consultation is being opened.
+
+### 13. Medium · Two locked fields can change without an amendment
+
+**Where** — `web/blueprints/entries/absences.py:122–135, 152–164, 201–206`, `web/blueprints/entries/items.py:128–143, 193–213`.
+
+**Evidence — `test_absence_format_history`, `test_item_split_history`.** Clear Individual on an unbilled absence without changing fees, or move a locked item's split from $50/$50 to $70/$30. The new values persist with empty edit histories. These are accepted edits. The defect is the missing record of the change.
+
+**Fix.** Compare the actual persisted format and both guardian amounts. Add a parameterized test that changes each editable field in isolation and checks the resulting history.
+
+### 14. Medium · A meeting link disappears on the first profile save
+
+**Where** — `web/templates/entry_forms/profile.html:282–286`, `web/blueprints/entries/profile.py:71, 324–327`, `core/db/entries.py:30–63`, `core/db/clients.py:106`.
+
+**Evidence — `test_first_profile_link`.** Enter a meeting URL on a client's first profile and save. The database contains null and the reopened form lacks the link. The same URL persists when added on a subsequent edit. I rated this a missing scheduling default because it can be re-entered and no previously stored note is erased.
+
+**Fix.** Include the field in the insert list. Round-trip the same profile fields on create and edit.
+
+### 15. Medium · An empty item note becomes the word “None”
+
+**Where** — `web/blueprints/entries/items.py:59, 137, 193–206`, `web/templates/entry_forms/item.html:148–150`.
+
+**Evidence — `test_item_blank_note_roundtrip`.** Create an item with empty notes. The edit textarea renders “None”. Correct only the description, leaving the rendered text alone. The database now contains the four letters and history reports “Content: Added”.
+
+**Fix.** Render null as empty and normalize both sides before comparing or saving optional text.
+
+### 16. Medium · A one-guardian profile fails validation on a hidden percentage
+
+**Where** — `web/templates/entry_forms/profile.html:366–374, 430–437`, `web/static/js/profile.js:239–252, 263–283, 318–330, 404–415`, `core/billing.py:72–77`.
+
+**Evidence — `test_single_guardian_profile`.** Start from the blank percentage rendered for a new profile. Select Minor and enter one guardian. The actual profile script rejects submission with “Guardian percentages must equal 100%”. The percentage field is hidden unless a second guardian is selected. Billing already assigns the full amount to a single guardian.
+
+**Fix.** Set a single guardian to 100% on both client and server. Validate entered percentages only when two guardians are active.
+
+### 17. Medium · Failed profile validation removes the tab-close warning
+
+**Where** — `web/templates/entry_forms/profile.html:9–12, 70`, `web/static/js/profile.js:360–369, 382–389, 409–416`, `web/static/js/form-guard.js:106–118`.
+
+**Evidence — `test_profile_unload_guard`** (control and rejected save). Type a short phone number. Before any submit, the guard cancels a simulated unload. After Save, validation blocks submission and shows the phone error. The same unload event is no longer cancelled. Node confirmed listener behaviour. Actual closing and loss were not tested in a browser. The separate in-page Back modal was not implicated.
+
+**Fix.** Disarm only on the successful submission path. The profile script calls native submit after validation, so coordinate that call with the guard. Keep the listener armed on every validation return.
+
+### 18. Medium · Redacted sessions still inflate the file count and next number
+
+**Where** — `web/blueprints/entries/sessions.py:90–98`, `web/blueprints/entries/common.py:93–109`, `web/blueprints/clients.py:457–459`, `web/templates/client_file.html:207–208`.
+
+**Evidence — `test_preview_excludes_redacted`, `test_client_count_excludes_redacted`.** Redact the only session as misfiled. The new form previews Session 2 but saves Session 1. With one remaining session, the client header counts two. The stored numbering itself passed a separate renumbering check.
+
+**Fix.** Share the same eligibility rule between numbering, preview and count. Keep the redaction marker visible in the file.
+
+### 19. Low · Converting a session to consultation leaves its old number
+
+**Where** — `web/templates/entry_forms/session.html:88–89`, `web/blueprints/entries/sessions.py:58–60, 233–237, 369–372`, `web/blueprints/entries/common.py:93–109`.
+
+**Evidence — `test_consultation_has_no_number`.** Convert Session 1 to a consultation and add a regular session. Both rows retain number 1. The converted row displays “Consultation”. I found no duplicate charge resulting from the stale number.
+
+**Fix.** Clear the number on conversion, just as on new consultations. Recalculate it if the entry returns to regular status.
+
+## Design disagreement
+
+**An amendment summary cannot reconstruct the original note.** The design emphasizes readable diffs (`docs/Architecture_Decisions.md:343–353, 866`). That is useful on screen. The same abbreviated text is the stored history. In `test_design_history_recovers_replaced_text`, replacing a long note left the deleted text ending at “word71…” and omitted its final marker. The current note was saved correctly. See `web/blueprints/entries/sessions.py:342–359` and `web/utils.py:135–179, 346–416`.
+
+I would retain complete revisions or lossless changes, then shorten them for display. An intentional redaction must still remove the superseded content and history under the documented rule at `docs/Architecture_Decisions.md:1867–1872`. This is a product recommendation. I did not assume a particular legal retention requirement.
+
+## Questions
+
+- Should consultations support a fee as Settings and the architecture document indicate, or is the older free-only assumption authoritative? The current interface and stored amount disagree either way.
+- Should a previously used file number ever be assignable to another person? Payment reporting needs stable ownership under either policy.
+- Is reconstructing earlier signed-off text a requirement, or is a readable change summary sufficient? That determines whether the design concern belongs in the release criteria.
+
+## Reproduction and coverage
+
+I used fresh local Git clones made from the supplied review snapshot. Both working trees were clean after testing. All clients, attachments, reports and database files were fictional and isolated. The tests use the repository's Flask test client and temporary database fixtures. The temporary write-failure trigger runs only against a test database. The Scribe check uses an edited result without running a model. No live practice files, services or email were used.
+
+| Run | Result |
+|---|---|
+| Selected project cases on `139a085` | 174 passed, 2 skipped |
+| Independent checks on `139a085`, twice | 34 failed as described, 9 passed on each run |
+| Same independent checks on `v2.0.4` at `9a742e79d001d88be874c377df6eaf7089936816` | 33 failed, 10 passed |
+| Independent failures on this build | 33 defect cases across 19 findings, 1 design case |
+
+The nine passing checks cover a later meeting-link save, a normal locked amendment, a successful multi-file edit, billed-field retention, renumbering after redaction, draft finalization, the original unload guard, balanced repricing and a 60/40 split. They help distinguish these findings from a general failure to save or bill correctly.
+
+Run the companion file **outside the clone** in a fresh Python process from the repository root with the project test dependencies and Node.js. I used Python 3.14.8 and pytest 9.2.0. The file imports this repository's fixtures and test helpers. Expected failures are ordinary assertions to make subsequent fixes visible.
+
+```sh
+python -m pytest -p no:cacheprovider -q --tb=short /path/to/test_edgecase_editing_139a085.py
+```
+
+The selected repository run used the following command.
+
+```sh
+python -m pytest -p no:cacheprovider -q -rs \
+  tests/test_entries_forms.py \
+  tests/test_entries_lifecycle.py \
+  tests/test_entry_form_scripts.py \
+  tests/test_entry_types_roundtrip.py \
+  tests/test_save_button_first_click.py \
+  tests/test_profile_phone_format.py \
+  tests/test_review_records_integrity.py \
+  tests/test_request_rollback.py \
+  tests/test_reflections_fold.py \
+  tests/test_review_scribe_truncation.py \
+  tests/test_scribe_sections.py \
+  tests/test_attachments_lifecycle.py \
+  tests/test_wait_list.py \
+  tests/test_review_small_fixes.py::test_profile_save_with_no_date_of_birth_logs_nothing \
+  tests/test_review_small_fixes.py::test_item_edit_rounds_money_to_cents \
+  tests/test_review_small_fixes.py::test_uploads_lock_on_save_and_later_edits_are_logged \
+  tests/test_review_currency_symbol.py \
+  tests/test_file_numbers.py \
+  tests/test_database_layer.py::TestClientLifecycle \
+  tests/test_database_layer.py::TestEntryLock \
+  tests/test_payment_record_filter.py \
+  tests/test_edgecase.py::TestProfileFeeOverride \
+  tests/test_edgecase.py::TestGuardianBilling \
+  tests/test_edgecase.py::TestSessionNumbering \
+  tests/test_edgecase.py::TestEditHistory \
+  tests/test_edgecase.py::TestDateParsing \
+  tests/test_edgecase.py::TestContentDiff \
+  tests/test_edgecase.py::TestFullContentDiff \
+  tests/test_edgecase.py::TestGuardianSplitRounding
+```
+
+**Limits.** Python Playwright was unavailable and the local Chromium process could not start under macOS permissions. Both first-click browser tests skipped. The Node tests exercise production scripts with simulated controls and events. They do not verify WebKit, picker cancellation, focus, browser prompts or the packaged desktop shell. The two-editor checks submit sequential snapshots. They do not measure the frequency of conflicts. Forced write failures show committed state after specific errors, not full crash recovery.
+
+This checkpoint covers functional editing and record integrity. I followed billing only where a form edit affected a balance, statement, payer or Payment Record. It does not cover the full billing or privacy reviews, security testing, AirLock, packaged installers or the full project suite. The backup checkpoint remains separate.

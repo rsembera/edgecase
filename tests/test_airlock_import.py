@@ -328,6 +328,8 @@ def test_import_fills_the_existing_client_file(app_db, tmp_path):
     assert "Updated from the AirLock intake" in history[-1]["description"]
     assert "Email" in history[-1]["description"]
     assert "ada@example.com" not in history[-1]["description"]     # names, not values
+    replaced = {p["field"]: p["value"] for p in history[-1]["previous"]}
+    assert replaced["email"] and replaced["email"] != "ada@example.com"   # kept in full
 
     upload = [e for e in _entries(app_db, cid) if e["class"] == "upload"][0]
     assert upload["description"] == "Intake & consent (AirLock)"

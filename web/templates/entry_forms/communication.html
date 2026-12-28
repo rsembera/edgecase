@@ -39,6 +39,7 @@
     
     <form method="POST" id="communication-form" enctype="multipart/form-data" data-dirty-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
         <!-- Date and Time -->
         <div class="two-column-grid">
             <div class="form-group">
@@ -59,7 +60,7 @@
             <input type="text" 
                    id="description" 
                    name="description" 
-                   value="{{ entry.description if entry else '' }}"
+                   value="{{ entry.description or '' if entry else '' }}"
                    placeholder="Brief summary (e.g., 'Email re: appointment change')"
                    required>
             <div class="helper-text">Short description that appears in the entry list</div>
@@ -97,7 +98,7 @@
             <textarea id="content" 
                       name="content" 
                       placeholder="Communication details..."
-                      required>{{ entry.content if entry else '' }}</textarea>
+                      required>{{ entry.content or '' if entry else '' }}</textarea>
             <div class="helper-text">
                 Supports Markdown formatting
             </div>

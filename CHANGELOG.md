@@ -1,5 +1,52 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 2: editing and locked entries
+
+The same reviewer on editing (`docs/Outside_Review_2026-12.md`): nineteen
+defects, eleven of them High, and one design concern. All reproduced with
+the reviewer's tests, all fixed. All but one were already in 2.0.4.
+
+**Saving**
+
+- **Every entry form is saved one way, all or nothing** (findings 2, 3, 4):
+  `web/blueprints/entries/saving.py` on top of `db.transaction()`. The
+  change, its history, the lock and its files go in together. Ledger
+  entries and their files too.
+- **An older copy of a form cannot undo a newer save** (1), whether it is a
+  second window, another device or AI Scribe. The save is refused and what
+  was typed is shown, ready to copy.
+- **Every changed field is recorded** (13), and **the history keeps the
+  complete earlier text**, shown under "Notes before this change" and
+  included in client exports. The line made for reading is still shortened.
+- **AirLock's import records what it replaced.** Found while fixing the
+  above: it named the fields and lost their earlier values.
+- A file chosen in the second row is no longer dropped when the first row
+  is empty (11).
+
+**Fees**
+
+- **A consultation costs what the form shows** (9). Settings always offered
+  a consultation fee, but every consultation was saved as free. **If you
+  don't charge for consultations, check that the fee in Settings is 0.**
+- **Pro bono is free however it is saved** (10), and its fee fields can't be
+  typed in.
+- **Guardians' shares must add up to the item's price** (6), checked on
+  save and again before a statement is made. **A 0% or $0 share is kept as
+  zero** (7, 8). One guardian always pays 100% (16).
+- **A payment belongs to the client it was allocated to** (5), not to
+  whoever holds that file number now. A number that once belonged to a
+  client is never given to another.
+
+**Smaller**
+
+- Opening a saved consultation no longer resets its length (12). A meeting
+  link entered on a first profile is saved (14). An empty item note stays
+  empty instead of becoming "None" (15). A refused profile save keeps the
+  leave-page warning (17). Redacted sessions no longer count (18), and a
+  session turned into a consultation loses its number (19).
+
+Tests: `tests/test_outside_review_editing.py`.
+
 ### 2026-12-28 — Outside review, part 1: backup and restore
 
 An independent review by ChatGPT of the backup and restore code at

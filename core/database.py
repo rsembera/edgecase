@@ -174,6 +174,51 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
         conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
     
     @contextmanager
+    def transaction(self):
+        """Everything inside is saved together, or none of it is.
+
+        The database methods used to commit one by one, so a save that
+        failed halfway left its first steps behind: an entry locked but not
+        changed, or a history line for an edit that never happened. Inside
+        this block their commits wait for the end of it. A block inside
+        another joins it.
+
+        The write lock is taken at the start, so what is read here cannot
+        be changed by another request before it is written.
+        """
+        local = self._local
+        if getattr(local, 'undo', None) is not None:
+            yield
+            return
+        conn = self.connect()
+        if not conn.in_transaction:
+            conn.execute('BEGIN IMMEDIATE')
+        local.undo = []
+        try:
+            yield
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            for step in reversed(local.undo):
+                try:
+                    step()
+                except Exception as e:
+                    print(f"[DB] could not tidy up after a failed save: {e}")
+            raise
+        finally:
+            local.undo = None
+
+    def on_failure(self, step):
+        """Inside transaction(): run step if the save fails. For files,
+        which a rollback does not remove."""
+        self._local.undo.append(step)
+
+    def commit(self):
+        """Commit now, or at the end of the transaction() we are inside."""
+        if getattr(self._local, 'undo', None) is None:
+            self.connect().commit()
+
+    @contextmanager
     def writes_held(self):
         """Keep every other connection from committing while the database
         file is copied. Readers carry on; a writer waits its turn."""
@@ -513,6 +558,17 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
             )
         """)
         
+        # File numbers a client had before being renumbered. They are never
+        # given to anyone else: older ledger rows still carry them as text.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS retired_file_numbers (
+                file_number TEXT NOT NULL,
+                client_id INTEGER NOT NULL,
+                retired_at INTEGER NOT NULL,
+                PRIMARY KEY (file_number, client_id)
+            )
+        """)
+
         # Statement Portions (payment tracking for Outstanding Statements)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS statement_portions (

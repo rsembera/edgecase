@@ -439,6 +439,14 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
 
         history = {"timestamp": now, "description":
                    "Updated from the AirLock intake: " + ", ".join(changed_labels)}
+        # What the form replaced. The line above only names the fields.
+        replaced = [
+            {"field": r["column"], "label": r["label"], "value": value}
+            for r in apply
+            for value in [(client if r["where"] == "client" else existing or {}).get(r["column"])]
+            if value not in (None, "")]
+        if replaced:
+            history["previous"] = replaced
         if existing:
             if profile_updates or changed_labels:
                 old = json.loads(existing.get("edit_history") or "[]")

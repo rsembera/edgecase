@@ -115,7 +115,13 @@ document.addEventListener('DOMContentLoaded', function() {
             window.removeEventListener('beforeunload', onBeforeUnload);
         };
         window.addEventListener('beforeunload', onBeforeUnload);
-        form.addEventListener('submit', disarmUnloadGuard);
+        // Only a submit that goes ahead is a deliberate leave. A script that
+        // validates first and then calls form.submit() itself (profile.js)
+        // says so with 'guard:release', since that fires no submit event.
+        form.addEventListener('submit', function(e) {
+            if (!e.defaultPrevented) disarmUnloadGuard();
+        });
+        form.addEventListener('guard:release', disarmUnloadGuard);
 
         // In-page navigation (Cancel/Back, Prev/Next): custom modal with
         // the destination remembered until the user decides. Armed only

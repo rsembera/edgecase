@@ -87,7 +87,7 @@ class ProviderMixin:
                 (name, provider_number, number_format, created_at, modified_at)
             VALUES (?, ?, ?, ?, ?)
         """, (name, provider_number, fmt, now, now))
-        conn.commit()
+        self.commit()
         return cur.lastrowid
 
     def update_insurance_provider(self, provider_id, name, provider_number,
@@ -105,7 +105,7 @@ class ProviderMixin:
             SET name = ?, provider_number = ?, number_format = ?, modified_at = ?
             WHERE id = ?
         """, (name, provider_number, fmt, int(time.time()), provider_id))
-        conn.commit()
+        self.commit()
         return cur.rowcount > 0
 
     def delete_insurance_provider(self, provider_id):
@@ -124,7 +124,7 @@ class ProviderMixin:
         cur = conn.cursor()
         cur.execute("DELETE FROM insurance_providers WHERE id = ?",
                     (provider_id,))
-        conn.commit()
+        self.commit()
         return True, None
 
     def set_client_provider(self, client_id, provider_id):
@@ -134,7 +134,7 @@ class ProviderMixin:
         cur = conn.cursor()
         cur.execute("UPDATE clients SET provider_id = ?, modified_at = ? "
                     "WHERE id = ?", (pid, int(time.time()), client_id))
-        conn.commit()
+        self.commit()
         return cur.rowcount > 0
 
 

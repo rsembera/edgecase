@@ -38,6 +38,7 @@
     
     <form method="POST" id="upload-form" enctype="multipart/form-data" data-dirty-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
         <!-- Date and Time -->
         <div class="two-column-grid">
             <div class="form-group">
@@ -58,7 +59,7 @@
             <input type="text" 
                    id="description" 
                    name="description" 
-                   value="{{ entry.description if entry else '' }}"
+                   value="{{ entry.description or '' if entry else '' }}"
                    placeholder="Brief summary (e.g., 'Consent and intake forms')"
                    required>
             <div class="helper-text">Short description that appears in the entry list</div>
@@ -69,7 +70,7 @@
             <label for="content">Notes (optional)</label>
             <textarea id="content" 
                       name="content" 
-                      placeholder="Additional notes about these files...">{{ entry.content if entry else '' }}</textarea>
+                      placeholder="Additional notes about these files...">{{ entry.content or '' if entry else '' }}</textarea>
             <div class="helper-text">
                 Supports Markdown formatting
             </div>

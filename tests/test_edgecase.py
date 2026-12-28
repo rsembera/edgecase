@@ -1946,20 +1946,20 @@ class TestPaymentRecord:
         """The shared filter catches the client's payment (by source) and
         refund (by statement chain), excluding other clients and business
         expenses."""
-        from web.blueprints.ledger import _client_filter_sql
         client_id, now = self._seed(db)
-        income_cond, refund_cond = _client_filter_sql()
+        (income_cond, income_params), (refund_cond, refund_params) = \
+            db.client_ledger_filters(client_id)
         conn = db.connect()
         cur = conn.cursor()
         cur.execute(f"""
-            SELECT COALESCE(SUM(total_amount), 0) FROM entries
+            SELECT COALESCE(SUM(total_amount), 0) FROM entries e
             WHERE class = 'income' AND ledger_type = 'income'
-            AND ledger_date >= ? AND ledger_date <= ? {income_cond}
-        """, (now - 86400, now + 86400, 'PR-001', client_id))
+            AND ledger_date >= ? AND ledger_date <= ? AND {income_cond}
+        """, (now - 86400, now + 86400, *income_params))
         assert cur.fetchone()[0] == 150.0
         cur.execute(f"""
-            SELECT COALESCE(SUM(total_amount), 0) FROM entries
+            SELECT COALESCE(SUM(total_amount), 0) FROM entries e
             WHERE class = 'expense' AND ledger_type = 'expense'
-            AND ledger_date >= ? AND ledger_date <= ? {refund_cond}
-        """, (now - 86400, now + 86400, client_id))
+            AND ledger_date >= ? AND ledger_date <= ? AND {refund_cond}
+        """, (now - 86400, now + 86400, *refund_params))
         assert cur.fetchone()[0] == 50.0

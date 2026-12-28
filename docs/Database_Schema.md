@@ -7,7 +7,7 @@
 
 ## OVERVIEW
 
-EdgeCase uses SQLite with SQLCipher encryption, containing 16 tables organized around an entry-based architecture. All client records (profiles, sessions, communications, etc.) are stored as entries in a unified table with class-specific fields.
+EdgeCase uses SQLite with SQLCipher encryption, containing 17 tables organized around an entry-based architecture. All client records (profiles, sessions, communications, etc.) are stored as entries in a unified table with class-specific fields.
 
 **Database Location:** `~/Applications/edgecase/data/edgecase.db`
 
@@ -28,6 +28,7 @@ EdgeCase uses SQLite with SQLCipher encryption, containing 16 tables organized a
 14. payment_allocations - Which statements a payment settled; credit on account
 15. insurance_providers - Insurer networks the practitioner has joined
 16. intake_invitations - AirLock online intake invitations
+17. retired_file_numbers - Numbers a client had before being renumbered
 
 ---
 
@@ -422,6 +423,27 @@ CREATE TABLE archived_clients (
     deleted_at INTEGER NOT NULL
 );
 ```
+
+---
+
+### 17. retired_file_numbers
+
+File numbers a client had before being renumbered. They are never given to
+anyone else, and the client's own hand-entered ledger rows are still found
+under them (`file_number_exists`, `file_numbers_of`).
+
+```sql
+CREATE TABLE retired_file_numbers (
+    file_number TEXT NOT NULL,
+    client_id INTEGER NOT NULL,
+    retired_at INTEGER NOT NULL,
+    PRIMARY KEY (file_number, client_id)
+);
+```
+
+`entries.edit_history` is JSON: `[{timestamp, description, previous}]`.
+`previous` (since 2026-12-28) lists `{field, label, value}` for each changed
+field, with its complete earlier value.
 
 ---
 

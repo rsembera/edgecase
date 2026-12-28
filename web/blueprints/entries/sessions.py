@@ -3,12 +3,58 @@
 Extracted from the entries.py split (Step B-I).
 """
 from datetime import datetime
-import time
 
 import sqlcipher3 as sqlite3
 from flask import render_template, request, redirect, url_for
 from web.utils import parse_date_from_form, get_today_date_parts, get_link_group_fees
-from web.blueprints.entries.common import entries_bp, get_db, safe_float, safe_money, safe_int, renumber_sessions, money_text
+from web.blueprints.entries.common import (
+    entries_bp, get_db, numbered_sessions, renumber_sessions, safe_float,
+    safe_int, safe_money, session_description)
+from web.blueprints.entries.saving import create_entry, revision, save_entry
+
+
+def _is_draft(form):
+    """A draft save, or AI Scribe, which works on drafts."""
+    return form.get('save_draft') == '1' or form.get('ai_scribe') == '1'
+
+
+def _session_from_form(form, old=None):
+    """What a session form means, the same for a new session, a draft and an
+    amendment. The no-charge rule used to be in one of the three."""
+    billed = bool(old and old.get('statement_id') is not None)
+    data = {
+        'modality': form.get('modality'),
+        'format': form.get('format'),
+        'service': form.get('service') or None,
+        'session_time': form.get('session_time') or None,
+        'mood': form.get('mood') or None,
+        'affect': form.get('affect') or None,
+        'risk_assessment': form.get('risk_assessment') or None,
+        'content': form.get('content') or None,
+    }
+    if billed:
+        # On a statement: what was billed stays as it was billed
+        data.update({field: old.get(field) for field in (
+            'session_date', 'duration', 'base_fee', 'tax_rate', 'fee',
+            'is_consultation', 'is_pro_bono', 'description')})
+        return data
+
+    consultation = 1 if form.get('is_consultation') else 0
+    pro_bono = 1 if form.get('is_pro_bono') and not consultation else 0
+    data.update({
+        'session_date': parse_date_from_form(form),
+        'duration': safe_int(form.get('duration')),
+        'is_consultation': consultation,
+        'is_pro_bono': pro_bono,
+        # A consultation costs what the form says, which Settings fills in.
+        # Until 2026-12-28 it was saved as free whatever the form showed.
+        'base_fee': 0 if pro_bono else safe_money(form.get('base_fee')),
+        'tax_rate': 0 if pro_bono else safe_float(form.get('tax_rate')),
+        'fee': 0 if pro_bono else safe_money(form.get('fee')),
+        'description': session_description(
+            (old or {}).get('session_number') or 999, consultation, pro_bono),
+    })
+    return data
 
 
 @entries_bp.route('/client/<int:client_id>/session', methods=['GET', 'POST'])
@@ -22,66 +68,18 @@ def create_session(client_id):
     client_type = db.get_client_type(client['type_id'])
     
     if request.method == 'POST':
-        # Check if consultation or pro bono
-        is_consultation = 1 if request.form.get('is_consultation') else 0
-        is_pro_bono = 1 if request.form.get('is_pro_bono') else 0
-        
-        session_date_timestamp = parse_date_from_form(request.form)
-        
-        # Get form data
-        session_data = {
-            'client_id': client_id,
-            'class': 'session',
-            'created_at': int(time.time()),
-            'modified_at': int(time.time()),
-            
-            'modality': request.form.get('modality'),
-            'format': request.form.get('format'),
-            'service': request.form.get('service') or None,
-            'session_date': session_date_timestamp,
-            'session_time': request.form.get('session_time') or None,
-            'duration': safe_int(request.form.get('duration')),
-            'base_fee': safe_money(request.form.get('base_fee')),
-            'tax_rate': safe_float(request.form.get('tax_rate')),
-            'fee': safe_money(request.form.get('fee')),
-            'is_consultation': is_consultation,
-            'is_pro_bono': is_pro_bono,
-            
-            'mood': request.form.get('mood') or None,
-            'affect': request.form.get('affect') or None,
-            'risk_assessment': request.form.get('risk_assessment') or None,
-            
-            'content': request.form.get('content') or None,
-        }
-        
-        # Set session number and description based on consultation status
-        if is_consultation:
-            session_data['session_number'] = None
-            session_data['fee'] = 0
-            session_data['base_fee'] = 0
-            session_data['tax_rate'] = 0
-            session_data['description'] = 'Consultation'
-        else:
-            session_data['session_number'] = 999
-            session_data['description'] = 'Session 999'
-        
-        # Save session entry
-        entry_id = db.add_entry(session_data)
+        with db.transaction():
+            # Numbered with the rest once it is in; 999 is never seen
+            entry_id = create_entry(db, {
+                'client_id': client_id, 'class': 'session',
+                'session_number': None if request.form.get('is_consultation') else 999,
+                **_session_from_form(request.form)}, draft=_is_draft(request.form))
+            renumber_sessions(client_id)
 
-        # Check if this is a draft save (or AI Scribe - treat as draft)
-        is_draft_save = request.form.get('save_draft') == '1' or request.form.get('ai_scribe') == '1'
-
-        # Only lock if NOT a draft save
-        if not is_draft_save:
-            db.lock_entry(entry_id)
-
-        # Renumber all sessions to maintain chronological order
-        renumber_sessions(client_id)
-        
         # Check if AI Scribe button was clicked - redirect there instead
         if request.form.get('ai_scribe'):
             return redirect(url_for('ai.scribe_page', entry_id=entry_id))
-                
+
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET - show form
@@ -89,8 +87,7 @@ def create_session(client_id):
 
     # Calculate preview session number
     all_sessions = db.get_client_entries(client_id, 'session')
-    dated_sessions = [s for s in all_sessions if s.get('session_date') and not s.get('is_consultation')]
-    dated_sessions.sort(key=lambda s: (s['session_date'], s['id']))
+    dated_sessions = numbered_sessions(all_sessions)
 
     offset = client.get('session_offset', 0)
     today_timestamp = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
@@ -185,196 +182,24 @@ def edit_session(client_id, entry_id):
                                 client_id=client_id, entry_id=entry_id))
     
     if request.method == 'POST':
-        # Get the old session data for comparison
-        old_session = session_entry.copy()
-        
-        # Check if entry is billed (has statement_id) - billing fields cannot be changed
-        is_billed = session_entry.get('statement_id') is not None
-        
-        # Check if consultation
-        is_consultation = 1 if request.form.get('is_consultation') else 0
-        is_pro_bono = 1 if request.form.get('is_pro_bono') else 0
-        
-        # If billed, preserve original consultation/pro_bono status
-        if is_billed:
-            is_consultation = old_session.get('is_consultation', 0)
-            is_pro_bono = old_session.get('is_pro_bono', 0)
-        
-        session_date_timestamp = parse_date_from_form(request.form)
-        
-        # Update session data - preserve billing fields if entry is billed
-        session_data = {
-            'modality': request.form.get('modality'),
-            'format': request.form.get('format'),
-            'service': request.form.get('service') or None,
-            'session_date': old_session.get('session_date') if is_billed else session_date_timestamp,
-            'session_time': request.form.get('session_time') or None,
-            'duration': old_session.get('duration') if is_billed else safe_int(request.form.get('duration')),
-            'base_fee': old_session.get('base_fee') if is_billed else safe_money(request.form.get('base_fee')),
-            'tax_rate': old_session.get('tax_rate') if is_billed else safe_float(request.form.get('tax_rate')),
-            'fee': old_session.get('fee') if is_billed else safe_money(request.form.get('fee')),
-            'is_consultation': is_consultation,
-            'is_pro_bono': is_pro_bono,
-            'modified_at': int(time.time()),
-            
-            # Clinical fields (always editable)
-            'mood': request.form.get('mood') or None,
-            'affect': request.form.get('affect') or None,
-            'risk_assessment': request.form.get('risk_assessment') or None,
-            
-            # Content (always editable)
-            'content': request.form.get('content') or None,
-        }
-        
-        # Update description based on consultation/pro bono status
-        # If billed, preserve original description
-        if is_billed:
-            session_data['description'] = old_session.get('description')
-        elif is_consultation:
-            session_data['fee'] = 0
-            session_data['base_fee'] = 0
-            session_data['tax_rate'] = 0
-            session_data['description'] = 'Consultation'
-        elif is_pro_bono:
-            session_data['fee'] = 0
-            session_data['base_fee'] = 0
-            session_data['tax_rate'] = 0
-            session_data['description'] = f"Session {session_entry['session_number']} (Pro Bono)"
-        else:
-            # Keep existing session number
-            session_data['description'] = f"Session {session_entry['session_number']}"
-        
-        # Check if this is a draft save (or AI Scribe - treat as draft)
-        # Draft and AI Scribe saves exist only for UNLOCKED drafts. The form hides
-        # both buttons once an entry is locked, but a stale tab still has them —
-        # and honouring the flag there rewrote a locked note with no amendment
-        # trail. On a locked entry the flag is ignored: it is an amendment.
-        already_locked = db.is_entry_locked(entry_id)
-        is_draft_save = (not already_locked) and (
-            request.form.get('save_draft') == '1' or request.form.get('ai_scribe') == '1')
+        with db.transaction():
+            session_entry = db.get_entry(entry_id)
+            # Draft and AI Scribe saves exist only for UNLOCKED drafts. The form
+            # hides both buttons once an entry is locked, but a stale tab still
+            # has them, and honouring the flag there rewrote a locked note with
+            # no amendment trail. On a locked entry the save is an amendment.
+            was_locked = bool(session_entry.get('locked'))
+            data = _session_from_form(request.form, session_entry)
+            if data['is_consultation']:
+                data['session_number'] = None
+            save_entry(db, session_entry, data,
+                       draft=_is_draft(request.form) and not was_locked)
+            # The date, or whether it is a consultation, may have changed
+            renumber_sessions(client_id)
 
-        # Only lock and track history if NOT a draft save
-        if not is_draft_save:
-            # Lock the entry if not already locked
-            if not db.is_entry_locked(entry_id):
-                db.lock_entry(entry_id)
-            # If already locked, log changes to edit history
-            elif db.is_entry_locked(entry_id):
-                changes = []
-            
-                # Date
-                if old_session.get('session_date') != session_date_timestamp:
-                    old_date = datetime.fromtimestamp(old_session['session_date']).strftime('%Y-%m-%d') if old_session.get('session_date') else 'None'
-                    new_date = datetime.fromtimestamp(session_date_timestamp).strftime('%Y-%m-%d') if session_date_timestamp else 'None'
-                    changes.append(f"Date: {old_date} → {new_date}")
-                
-                # Time
-                if old_session.get('session_time') != session_data.get('session_time'):
-                    old_time = old_session.get('session_time') or 'None'
-                    new_time = session_data.get('session_time') or 'None'
-                    changes.append(f"Time: {old_time} → {new_time}")
-                
-                # Modality
-                if old_session.get('modality') != session_data.get('modality'):
-                    changes.append(f"Modality: {old_session.get('modality')} → {session_data.get('modality')}")
-                
-                # Format
-                if old_session.get('format') != session_data.get('format'):
-                    changes.append(f"Format: {old_session.get('format')} → {session_data.get('format')}")
-                    
-                # Service
-                if old_session.get('service') != session_data.get('service'):
-                    old_service = old_session.get('service') or 'Not Set'
-                    new_service = session_data.get('service') or 'Not Set'
-                    changes.append(f"Service: {old_service} → {new_service}")
-                
-                # Duration
-                if old_session.get('duration') != session_data.get('duration'):
-                    changes.append(f"Duration: {old_session.get('duration')}min → {session_data.get('duration')}min")
-                
-                # Fee breakdown (handle None values explicitly)
-                if old_session.get('base_fee') != session_data.get('base_fee'):
-                    old_base = old_session.get('base_fee')
-                    new_base = session_data.get('base_fee')
-                    old_str = money_text(old_base) if old_base is not None else "None"
-                    new_str = money_text(new_base) if new_base is not None else "None"
-                    changes.append(f"Base Fee: {old_str} → {new_str}")
-                
-                if old_session.get('tax_rate') != session_data.get('tax_rate'):
-                    old_tax = old_session.get('tax_rate')
-                    new_tax = session_data.get('tax_rate')
-                    old_str = f"{old_tax:.2f}%" if old_tax is not None else "None"
-                    new_str = f"{new_tax:.2f}%" if new_tax is not None else "None"
-                    changes.append(f"Tax Rate: {old_str} → {new_str}")
-                
-                if old_session.get('fee') != session_data.get('fee'):
-                    old_fee = old_session.get('fee')
-                    new_fee = session_data.get('fee')
-                    old_str = money_text(old_fee) if old_fee is not None else "None"
-                    new_str = money_text(new_fee) if new_fee is not None else "None"
-                    changes.append(f"Total Fee: {old_str} → {new_str}")
-                
-                # Consultation/Pro Bono
-                if old_session.get('is_consultation') != session_data.get('is_consultation'):
-                    status = "Enabled" if session_data.get('is_consultation') else "Disabled"
-                    changes.append(f"Consultation: {status}")
-                
-                if old_session.get('is_pro_bono') != session_data.get('is_pro_bono'):
-                    status = "Enabled" if session_data.get('is_pro_bono') else "Disabled"
-                    changes.append(f"Pro Bono: {status}")
-                
-                # Clinical fields (normalize both old and new to None if empty/None)
-                old_mood = old_session.get('mood') or None
-                new_mood = session_data.get('mood') or None
-                if old_mood != new_mood:
-                    changes.append(f"Mood: {old_mood or 'Not Assessed'} → {new_mood or 'Not Assessed'}")
-                
-                old_affect = old_session.get('affect') or None
-                new_affect = session_data.get('affect') or None
-                if old_affect != new_affect:
-                    changes.append(f"Affect: {old_affect or 'Not Assessed'} → {new_affect or 'Not Assessed'}")
-                
-                old_risk = old_session.get('risk_assessment') or None
-                new_risk = session_data.get('risk_assessment') or None
-                if old_risk != new_risk:
-                    changes.append(f"Risk: {old_risk or 'Not Assessed'} → {new_risk or 'Not Assessed'}")
-                
-                # Notes (with smart word-level diff)
-                if old_session.get('content') != session_data.get('content'):
-                    from web.utils import generate_content_diff
-                    
-                    old_content = old_session.get('content') or ''
-                    new_content = session_data.get('content') or ''
-                    
-                    if old_content and new_content:
-                        diff_text = generate_content_diff(old_content, new_content)
-                        changes.append(f"Notes: {diff_text}")
-                    elif old_content:
-                        changes.append("Notes: Cleared")
-                    else:
-                        changes.append("Notes: Added")
-            
-                if changes:
-                    change_desc = "; ".join(changes)
-                    db.add_to_edit_history(entry_id, change_desc)
-                else:
-                    # No-change save on a locked entry: make it a true no-op.
-                    # Writing would bump modified_at past the last amendment,
-                    # asserting an edit the amendment trail doesn't show.
-                    # (The form disables Save until dirty; this guards stale
-                    # tabs and double-submits at the data layer.)
-                    return redirect(url_for('clients.client_file', client_id=client_id))
-            
-        # Save updated session
-        db.update_entry(entry_id, session_data, allow_locked=True)
-        
-        # Renumber sessions in case consultation status changed
-        renumber_sessions(client_id)
-        
-        # Check if AI Scribe button was clicked - redirect there instead
-        if request.form.get('ai_scribe') and not already_locked:
+        if request.form.get('ai_scribe') and not was_locked:
             return redirect(url_for('ai.scribe_page', entry_id=entry_id))
-        
+
         return redirect(url_for('clients.client_file', client_id=client_id))
     
     # GET request - show form with existing data
@@ -447,6 +272,7 @@ def edit_session(client_id, entry_id):
                          client=client,
                          client_type=client_type,
                          session=session_entry,
+                         revision=revision(session_entry),
                          profile_override=profile_override,
                          profile_fees=profile_fees,
                          link_group_fees=link_group_fees,

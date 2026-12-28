@@ -31,7 +31,7 @@ class EntryMixin:
             'description', 'content', 'email', 'phone', 'home_phone', 'work_phone',
             'text_number', 'address', 'date_of_birth', 'preferred_contact',
             'ok_to_leave_message', 'emergency_contact_name', 'emergency_contact_phone',
-            'emergency_contact_relationship', 'referral_source', 'additional_info',
+            'emergency_contact_relationship', 'referral_source', 'additional_info', 'meeting_link',
             'modality', 'format', 'session_number', 'service', 'session_date', 'session_time',
             'duration', 'base_fee', 'tax_rate', 'fee', 'is_consultation', 'is_pro_bono',  # ← ADDED base_fee, tax_rate, is_pro_bono here
             'mood', 'affect', 'risk_assessment',
@@ -79,7 +79,7 @@ class EntryMixin:
         """, values)
         
         entry_id = cursor.lastrowid
-        conn.commit()
+        self.commit()
         
         return entry_id
     
@@ -173,7 +173,7 @@ class EntryMixin:
             WHERE id = ?
         """, values)
         
-        conn.commit()
+        self.commit()
         
         return True
     

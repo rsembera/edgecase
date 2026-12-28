@@ -112,6 +112,7 @@
 <!-- Store entry ID for JavaScript -->
 <script>
     window.ENTRY_ID = {{ entry.id }};
+    window.ENTRY_REVISION = {{ revision | tojson }};
     window.CLIENT_ID = {{ client.id }};
     window.MODEL_DOWNLOADED = {{ 'true' if model_downloaded else 'false' }};
     window.MODEL_LOADED = {{ 'true' if model_loaded else 'false' }};

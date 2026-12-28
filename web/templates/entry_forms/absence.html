@@ -38,6 +38,7 @@
     
     <form method="POST" data-dirty-guard>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
         {% if is_billed %}
         <div class="billed-warning">
             <i data-lucide="alert-circle"></i>
@@ -56,7 +57,7 @@
             <div class="form-group">
                 <label>Time</label>
                 <div id="absence-time-picker"></div>
-                <input type="hidden" id="absence_time" name="absence_time" value="{{ entry.absence_time if entry else '' }}">
+                <input type="hidden" id="absence_time" name="absence_time" value="{{ entry.absence_time or '' if entry else '' }}">
             </div>
         </div>
         
@@ -81,7 +82,7 @@
             <input type="text" 
                    id="description" 
                    name="description" 
-                   value="{{ entry.description if entry else '' }}"
+                   value="{{ entry.description or '' if entry else '' }}"
                    placeholder="Brief summary (e.g., 'Cancelled - sick', 'No-show')"
                    required>
             <div class="helper-text">Short description that appears in the entry list</div>
@@ -134,7 +135,7 @@
             <label for="content">Notes</label>
             <textarea id="content" 
                       name="content" 
-                      placeholder="Additional notes about the absence...">{{ entry.content if entry else '' }}</textarea>
+                      placeholder="Additional notes about the absence...">{{ entry.content or '' if entry else '' }}</textarea>
             <div class="helper-text">
                 Supports Markdown formatting.
             </div>
