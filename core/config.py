@@ -110,8 +110,8 @@ DATA_ROOT = _get_data_root()
 
 # The version, in one place. pyproject.toml and setup_app.py must match it
 # (tests/test_version.py); the About box shows it. Bump all three at release.
-APP_VERSION = "2.0.5"
-APP_RELEASE_NAME = "Strugatsky"
+APP_VERSION = "2.1.0"
+APP_RELEASE_NAME = "Brackett"
 
 # Key directories
 DATA_DIR = DATA_ROOT / 'data'

@@ -3,6 +3,26 @@
 Each release's full notes are on the
 [releases page](https://github.com/rsembera/edgecase/releases).
 
+## 2.1 "Brackett"
+
+The last planned release with installers. Later versions will be source code
+only.
+
+- Check your consultation fee in Settings. Consultations used to be saved as
+  free whatever it said; now they charge what you set.
+- Saving is all or nothing, and the edit history keeps the complete earlier
+  text.
+- Restoring from a backup is safer. A tampered backup can no longer delete files
+  outside the restore, which is a security fix.
+- Automatic backups follow the "Keep Backups For" setting.
+- Billing fixes, including payments on cancelled statements, guardians' shares
+  and tax rounding.
+- Exports include the files attached to Items.
+- Names in any alphabet print properly in PDFs.
+- New: a wait list, online intake through your own AirLock server, reversing a
+  payment, and AI Scribe for long notes.
+- Updated encryption, PDF and image libraries.
+
 ## 2.0.5 (November 2026)
 
 - The desktop app can open and download files again. Every desktop version from
