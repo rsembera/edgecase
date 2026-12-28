@@ -1,6 +1,6 @@
 """AirLock, EdgeCase side: submission crypto, keypair storage, invitations.
 
-docs/Intake_Service_Plan.md. The property everything rests on is that a
+notes/Intake_Service_Plan.md. The property everything rests on is that a
 submission can only be opened with EdgeCase's private key and only under the
 invitation, form and versions it was encrypted for. Every property is checked
 under both kinds of key: the hybrid ones in use, and the P-256 ones that links

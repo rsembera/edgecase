@@ -1,6 +1,6 @@
 """Outside review, part 4 (billing), from Gemini's read-through.
 
-docs/Outside_Review_2026-12.md lists each claim and what became of it.
+notes/Outside_Review_2026-12.md lists each claim and what became of it.
 """
 from datetime import datetime
 from decimal import Decimal

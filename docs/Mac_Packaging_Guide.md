@@ -31,10 +31,10 @@ dist/
 
 ## Signing Credentials
 
-- **Certificate:** `Developer ID Application: RICHARD L SEMBERA (2GKBD5N2AH)`
-- **Team ID:** `2GKBD5N2AH`
+- **Certificate:** `Developer ID Application: RICHARD L SEMBERA (YOURTEAMID)`
+- **Team ID:** `YOURTEAMID`
 - **Keychain Profile:** `EdgeCase Notarization`
-- **Apple ID:** `rsembera@ncf.ca`
+- **Apple ID:** `you@example.com`
 
 ## Build Steps
 
@@ -80,7 +80,7 @@ cd ~/Applications/edgecase
 # Find and sign all .so and .dylib files
 find "dist/EdgeCase Equalizer.app" -type f \( -name "*.so" -o -name "*.dylib" \) | while read -r file; do
     codesign --force --options runtime --timestamp \
-        --sign "Developer ID Application: RICHARD L SEMBERA (2GKBD5N2AH)" \
+        --sign "Developer ID Application: RICHARD L SEMBERA (YOURTEAMID)" \
         "$file"
 done
 ```
@@ -89,7 +89,7 @@ done
 
 ```bash
 codesign --force --options runtime --timestamp \
-    --sign "Developer ID Application: RICHARD L SEMBERA (2GKBD5N2AH)" \
+    --sign "Developer ID Application: RICHARD L SEMBERA (YOURTEAMID)" \
     --deep "dist/EdgeCase Equalizer.app"
 ```
 
@@ -183,8 +183,8 @@ To store notarization credentials in the keychain:
 
 ```bash
 xcrun notarytool store-credentials "EdgeCase Notarization" \
-    --apple-id "rsembera@ncf.ca" \
-    --team-id "2GKBD5N2AH"
+    --apple-id "you@example.com" \
+    --team-id "YOURTEAMID"
 ```
 
 You'll be prompted for your app-specific password.

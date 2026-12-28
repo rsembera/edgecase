@@ -1,7 +1,7 @@
 """In-memory stand-in for the AirLock server's admin API, shared by the AirLock
 route and forms tests (the `airlock_server` fixture lives in conftest.py).
 
-It implements the admin API as docs/Intake_Service_Plan.md records it and
+It implements the admin API as notes/Intake_Service_Plan.md records it and
 plays the browser's part, encrypting submissions to the public key EdgeCase
 pushed.
 """

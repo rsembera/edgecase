@@ -3,7 +3,7 @@
 The defect being fixed: a $300 transfer covering a $100 July statement and
 a $200 August one used to need two hand-split payments, neither of which
 matched the amount that actually arrived. See
-docs/Payment_Allocation_Plan.md.
+notes/Payment_Allocation_Plan.md.
 """
 import time
 from decimal import Decimal

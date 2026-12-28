@@ -1,6 +1,6 @@
 """Client report payment status: Paid / Owing / Written off / Unbilled per line.
 
-The use case (docs/Receipt_Plan.md, retired 2026-08-27): an insurer asked a
+The use case (notes/Receipt_Plan.md, retired 2026-08-27): an insurer asked a
 client for proof of payment for services already rendered. The Report is the
 identity-bearing document — letterhead, registration info, signature — so it
 carries the payment facts: a per-entry status computed from statement

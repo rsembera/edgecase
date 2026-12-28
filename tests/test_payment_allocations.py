@@ -1,4 +1,4 @@
-"""Payment allocation data layer (docs/Payment_Allocation_Plan.md, Phase 1).
+"""Payment allocation data layer (notes/Payment_Allocation_Plan.md, Phase 1).
 
 Covers the table's scoping rules, the credit representation, and the
 backfill. Payment RECORDING (record_payment) is exercised separately once

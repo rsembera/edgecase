@@ -1,5 +1,5 @@
 """What the security reviews of 2026-12-28 found (Fable and Gemini, working
-separately), as tests. See docs/Outside_Review_2026-12.md."""
+separately), as tests. See notes/Outside_Review_2026-12.md."""
 import http.server
 import json
 import threading

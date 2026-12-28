@@ -1,7 +1,7 @@
 """The outside billing review's own tests (ChatGPT, from f4f93fe), kept as
 delivered except that the page scripts load shared_utils.js, as the real pages
 do. Every expected amount was worked out by hand. The cases after the line at
-the end were added while fixing. See docs/Outside_Review_2026-12.md.
+the end were added while fixing. See notes/Outside_Review_2026-12.md.
 """
 import json
 import re

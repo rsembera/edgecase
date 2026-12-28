@@ -1,11 +1,11 @@
 """AirLock submission crypto (EdgeCase side).
 
-AirLock is the online intake & consent service (docs/Intake_Service_Plan.md).
+AirLock is the online intake & consent service (notes/Intake_Service_Plan.md).
 The one rule: the server that receives submissions can never read them. The
 client's browser encrypts each completed form to a public key EdgeCase
 generated; the private key lives only in EdgeCase's encrypted database.
 
-Scheme, version 2 (docs/AirLock_PQ_Plan.md). A hybrid: two shared secrets, one
+Scheme, version 2 (notes/AirLock_PQ_Plan.md). A hybrid: two shared secrets, one
 from P-256 and one from ML-KEM-768, feed one key. A form stays private as long
 as either holds, so a future quantum computer that breaks P-256 still cannot
 open a copy taken today.

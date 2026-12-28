@@ -1,6 +1,6 @@
 """AirLock import: validate decrypted submissions and create the client.
 
-docs/Intake_Service_Plan.md. Everything in a submission was typed by someone
+notes/Intake_Service_Plan.md. Everything in a submission was typed by someone
 on the internet, so every field is treated as hostile until it has been
 validated here: known keys only, strings only, control characters stripped,
 lengths capped, choices checked against the Profile's own values. Nothing is

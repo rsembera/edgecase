@@ -1,7 +1,7 @@
 """AirLock form configuration: the consent text, and the bundle pushed to
 the server.
 
-docs/Intake_Service_Plan.md, "Customization". The intake form is not
+notes/Intake_Service_Plan.md, "Customization". The intake form is not
 configurable: it is the client-facing part of the Client Profile, fixed on
 both sides (core/airlock_import.INTAKE_FIELDS here, airlock/validation.FIELDS
 on the server). What the practitioner sets is the consent text. Branding is

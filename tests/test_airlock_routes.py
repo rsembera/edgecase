@@ -1,6 +1,6 @@
 """AirLock screens, driven end to end against a stand-in airlock_server.
 
-FakeServer implements the admin API from docs/Intake_Service_Plan.md in
+FakeServer implements the admin API from notes/Intake_Service_Plan.md in
 memory and plays the browser's part (encrypting submissions to the public key
 EdgeCase pushed). Every route runs for real against the test database.
 """

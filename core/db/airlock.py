@@ -1,6 +1,6 @@
 """AirLock invitations and keypair (EdgeCase side).
 
-See docs/Intake_Service_Plan.md. An invitation is what Richard issues to a
+See notes/Intake_Service_Plan.md. An invitation is what Richard issues to a
 prospective client: a link token plus a PIN, valid for a fixed window, for one
 or both forms. EdgeCase is the only place the token-to-person mapping exists;
 the AirLock server is told the token's hash and nothing about who it is for.

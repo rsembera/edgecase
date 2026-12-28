@@ -1,6 +1,6 @@
 """Outside review, part 3 (privacy): a document holds what its form promised.
 
-docs/Outside_Review_2026-12.md. The attendance report printed amounts with
+notes/Outside_Review_2026-12.md. The attendance report printed amounts with
 fees turned off; the export's count missed files on Communications; both
 guardians' statements downloaded under one name.
 """

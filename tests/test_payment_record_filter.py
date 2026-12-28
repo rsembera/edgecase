@@ -1,6 +1,6 @@
 """Payment Record filter: exactly this client's payments and refunds.
 
-Phase 5 of docs/Payment_Allocation_Plan.md. SQL-level tests rather than
+Phase 5 of notes/Payment_Allocation_Plan.md. SQL-level tests rather than
 PDF inspection — what matters is which rows the per-client filter selects,
 and a PDF assertion could only tell us the file was written.
 """

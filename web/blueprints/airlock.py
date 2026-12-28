@@ -1,6 +1,6 @@
 """AirLock screens: settings, invitations, and the review-and-import screen.
 
-docs/Intake_Service_Plan.md. Everything here is dormant until an AirLock
+notes/Intake_Service_Plan.md. Everything here is dormant until an AirLock
 server is configured (core/airlock_client.is_enabled): the Manage menu shows
 no AirLock item and these pages send the practitioner to Settings.
 

@@ -608,7 +608,7 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
         # Additive only — no migration runner and no backup gate, unlike the
         # crypto versions: the table appears on next launch, and installs
         # that never overpay simply never write a NULL-portion row. See
-        # core/db/allocations.py and docs/Payment_Allocation_Plan.md.
+        # core/db/allocations.py and notes/Payment_Allocation_Plan.md.
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS payment_allocations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -693,7 +693,7 @@ class Database(SettingsMixin, ClientTypeMixin, EditHistoryMixin, LinkMixin, Clie
             cursor.execute("ALTER TABLE clients ADD COLUMN waitlist_note TEXT")
 
         # AirLock invitations (online intake & consent; see core/db/airlock.py
-        # and docs/Intake_Service_Plan.md). Additive: the table appears on
+        # and notes/Intake_Service_Plan.md). Additive: the table appears on
         # next launch and stays empty unless AirLock is used. token and pin
         # are kept so Richard can re-read the link; the AirLock server only
         # ever sees token_hash.

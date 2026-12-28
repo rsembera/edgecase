@@ -1,6 +1,6 @@
 """Credit balances: held on overpayment, spent on the next statement.
 
-Phase 4 of docs/Payment_Allocation_Plan.md. The decision taken was to
+Phase 4 of notes/Payment_Allocation_Plan.md. The decision taken was to
 auto-apply, by symmetry with carry-forward: prior debits are already
 pulled onto the next statement without asking, and making credits wait
 for the practitioner to remember them is asymmetric in the practitioner's

@@ -55,3 +55,6 @@ models/
 
 # Logs
 *.log
+
+# Working notes: a separate, private repository
+/notes/

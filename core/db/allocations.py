@@ -3,7 +3,7 @@
 Carry-forward statements PRESENT a balance-forward total while the system
 TRACKS open items per statement portion. The two models disagree at exactly
 one moment: when the client pays a lump sum covering several statements.
-See docs/Payment_Allocation_Plan.md.
+See notes/Payment_Allocation_Plan.md.
 
 The model here is the standard receivables one (QuickBooks / Xero "Receive
 Payment"): ONE ledger entry records the deposit that actually arrived, and

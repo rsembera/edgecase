@@ -416,7 +416,7 @@ body.parchment .generate-section { border-color: #8b7355; }
 /* ============================================
    PAYMENT ALLOCATION MODAL
    One payment, split across the payer's open
-   statements (docs/Payment_Allocation_Plan.md)
+   statements (notes/Payment_Allocation_Plan.md)
    ============================================ */
 .allocation-modal {
     max-width: 620px;

@@ -1,6 +1,6 @@
 """AirLock admin-channel client (EdgeCase → AirLock server).
 
-The server's admin routes (docs/Intake_Service_Plan.md, "Sentinel service")
+The server's admin routes (notes/Intake_Service_Plan.md, "Sentinel service")
 are reachable only over the private network (Tailscale or equivalent) and
 authenticated with a bearer key held in EdgeCase's encrypted settings.
 

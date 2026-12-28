@@ -594,7 +594,7 @@ def client_file(client_id):
     # Credit held on account across every payer scope for this client — money
     # already received that no statement has claimed yet. Shown only when
     # there is some, so the header is unchanged for everyone else. It applies
-    # itself to the next statement (see docs/Payment_Allocation_Plan.md), so
+    # itself to the next statement (see notes/Payment_Allocation_Plan.md), so
     # the label says so rather than leaving it looking like a stranded figure.
     credit_balance = db.get_client_credit_all_payers(client_id)
     unbilled_display = format_currency(unbilled_total, currency_code)

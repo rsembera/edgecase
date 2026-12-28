@@ -2,7 +2,7 @@
 AirLock 690d3c2 / EdgeCase 22240b4), kept as delivered except for the paths
 and test_consent_accepted_at_setup_can_be_sent, whose answer is that EdgeCase
 refuses wording that is too long to send. The cases after the line at the end
-were added while fixing. See docs/Outside_Review_2026-12.md.
+were added while fixing. See notes/Outside_Review_2026-12.md.
 
 They run EdgeCase, the real server's apps and the real page scripts together,
 so they need ../edgecase-airlock and Node, and are skipped without them.

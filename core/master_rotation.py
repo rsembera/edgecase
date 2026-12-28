@@ -13,7 +13,7 @@ database.
 Rotation is the remedy: mint a fresh master, re-encrypt every attachment,
 rebuild the database under the new key, and write a new key file. After
 that, every earlier key file, password and recovery key opens nothing
-current. See docs/Master_Rotation_Plan.md for the design decisions; the ones
+current. See notes/Master_Rotation_Plan.md for the design decisions; the ones
 that shape this module are:
 
   * It runs AT LOGIN, before `Database` is constructed — the same slot as

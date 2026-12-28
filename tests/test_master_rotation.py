@@ -1,4 +1,4 @@
-"""Master-key rotation (docs/Master_Rotation_Plan.md).
+"""Master-key rotation (notes/Master_Rotation_Plan.md).
 
 Before rotation, an old key file plus the old password derives the live
 master offline — that is the gap. After it, every earlier key file, password
