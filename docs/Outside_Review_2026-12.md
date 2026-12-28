@@ -10,6 +10,13 @@ worked out from their dates are still offered, with the existing warning.
 **Part 2, editing and locked entries: all 19 defects and the design concern
 reproduced and fixed on 2026-12-28.** The report follows Part 1.
 
+**Part 3, privacy in routine practice: both defects reproduced and fixed on
+2026-12-28**, and the two guardians' statements now have different names.
+Kept as they are, by Richard's decision: contact details in calendar notes
+are there on purpose, so the client can be reached at need. Also unchanged:
+the address and service on attendance reports. A Communication's files
+always travel with it in an export.
+
 ---
 
 # EdgeCase Equalizer · Backup and restore review
@@ -482,3 +489,133 @@ python -m pytest -p no:cacheprovider -q -rs \
 **Limits.** Python Playwright was unavailable and the local Chromium process could not start under macOS permissions. Both first-click browser tests skipped. The Node tests exercise production scripts with simulated controls and events. They do not verify WebKit, picker cancellation, focus, browser prompts or the packaged desktop shell. The two-editor checks submit sequential snapshots. They do not measure the frequency of conflicts. Forced write failures show committed state after specific errors, not full crash recovery.
 
 This checkpoint covers functional editing and record integrity. I followed billing only where a form edit affected a balance, statement, payer or Payment Record. It does not cover the full billing or privacy reviews, security testing, AirLock, packaged installers or the full project suite. The backup checkpoint remains separate.
+
+---
+
+# EdgeCase Equalizer · Privacy in routine practice
+
+28 December 2026 · Part 1, third checkpoint  
+Reviewed `139a085093242243d1bae86de08fb86e8c06bab1` against `v2.0.4` at `9a742e79d001d88be874c377df6eaf7089936816`. All source lines refer to the newer commit.
+
+**Keep the release on hold.** Two ordinary workflows produce a PDF that differs from what a practitioner could reasonably expect from the controls. The attendance issue is new since v2.0.4. The attachment count was already wrong on the tag.
+
+**Two High findings.** The unexpected contents were confirmed in the generated documents. Disclosure to another person would require a further step, such as forwarding a document without noticing a footer or appendix. I rated that plausible sequence High. No document was sent, and this review establishes no actual disclosure.
+
+**Until fixed**, turn off both fee and payment-status options for an attendance-only report. Check the service and address too. For a records release, inspect the completed PDF through the last page, including the attachment headers. Deselecting Uploads alone does not exclude documents attached to Communications.
+
+## Defects
+
+### 1. High · The attendance report can show dollar amounts with fees turned off
+
+**Confirmed by generating and reading the PDF on both versions.**
+
+The report form offers separate fee and payment-status controls. Its help text says turning fees off produces an attendance record without financial information. On the reviewed build, selecting status also brings back a monetary summary for an outstanding statement, even when the fee column is hidden.
+
+**Where** — `web/templates/session_report.html:79–93, 192–208`, `web/blueprints/clients.py:827–832, 848–858`, `pdf/generator.py:974–1008, 1128–1134, 1282–1303`. The rationale for computing totals per statement is recorded in `docs/Architecture_Decisions.md:237–247` and `CHANGELOG.md:1358–1367`.
+
+**Reproduction — `test_attendance_display_choices`.** Create one $145 session, generate its June statement and use the generate-only option. Leave it unpaid. In Client File → Report, select Sessions and the June date range. The four combinations produced the following output on this build.
+
+| Include fees | Include payment status | What appeared |
+|---|---|---|
+| Off | Off | Date, service and duration. No financial columns or amounts. |
+| On | Off | Fee and total of $145.00. |
+| On | On | Fee, total, Owing and the statement balance summary. |
+| Off | On | Owing plus **$145.00 billed, $0.00 paid, $145.00 owing** beneath the table. |
+
+The last combination printed only the status label on v2.0.4. An unbilled control on the current build also printed only its label. The new balance paragraph explains the difference. The choice to compute a balance at statement level makes sense. The problem is displaying it when amounts were expressly omitted.
+
+**Fix.** Require both fee and status selections before displaying a monetary summary. Keep status labels available independently. Describe both choices in the form and offer an attendance-only preset that clears both. Keep the four test cases and cover partially paid and settled statements as well.
+
+### 2. High · The export summary omits attached documents from Communications
+
+**Confirmed by comparing the Calculate response with each PDF on both versions.**
+
+The preview counts attachments only for Upload entries. The PDF builder also includes attachments from Communications. The page hides the attachment count when the preview returns zero. A practitioner can therefore see one Communication with no attachment indication, then generate a document containing a whole statement.
+
+**Where** — `web/templates/export.html:104–112, 143–146`, `web/static/js/export.js:159–176`, `web/blueprints/clients.py:977–991`, `pdf/client_export.py:713–767, 982–993, 1045–1052, 1083–1109`. The statement workflow creates the Communication and copies its PDF in `web/blueprints/statements/delivery.py:170–184, 192–225, 241–252`.
+
+**Reproduction — `test_preview_matches_appended_documents` and `test_preview_includes_generated_statement`.** Attach a one-page letter to a Communication and a one-page form to an Upload. Calculate the all-time export and generate it with the same selections. The tests read the actual appended page text, so mentions of filenames alone do not count.
+
+| Selection | Preview attachments | Documents in the PDF |
+|---|---:|---|
+| Uploads only | 1 | 1 form |
+| Communications only | 0 | 1 letter |
+| Both | 1 | 2 documents, the letter and form |
+| Communications only, after generating a statement on a fresh file | 0 | 1 complete statement |
+
+The final case uses the application's own generate-only path. The three-page export contained the Communication, an attachment heading with the original filename and the statement showing the synthetic client's name, address, service and $145 fee. It required no manual file upload.
+
+**Fix.** Build one list of records and supporting documents for both Calculate and Generate PDF. Identify each attachment by its parent, date and display filename. Distinguish embedded images, appended PDFs and references that cannot be included. If the selection changes between preview and generation, show the revised contents before release.
+
+## Design disagreements
+
+These are product choices. I would change the defaults or presentation without counting them as additional defects.
+
+### Calendar contact details deserve an explicit choice
+
+The design deliberately puts contact details in event notes for the therapist's convenience (`docs/Architecture_Decisions.md:802–815, 836–848`). With an empty Notes box, both generated calendar files contained the preferred email plus cell, home and work numbers. The event title used the file number and modality. The video version included the meeting link in URL and Location. Neither fixture created an attendee.
+
+A file-number title is useful, but a practitioner deciding which calendar to use also needs to see the event body. Offer “No contact details”, “Preferred contact only” and “All contacts”, defaulting to none. Preview the actual event. The Apple Calendar path uses the same contact string by inspection. I did not launch Calendar.
+
+**Evidence** — `test_inventory_calendar`, `web/blueprints/scheduler.py:85–118, 144–162, 202–208, 408–429, 486–495`, `web/templates/schedule_form.html:156–170`.
+
+### Distinguish the two guardian PDFs at download time
+
+For a $145 session split 60/40, the two statement PDFs correctly addressed the fictional guardians at their respective addresses for $87 and $58. Both email previews selected the expected addresses. Both downloads suggested the identical filename, `Statement_EX701_20261228.pdf`. The same behaviour appeared on the older tag. I observed neither an overwrite nor a misdirected email.
+
+Use a neutral portion identifier in the suggested filename, and show the intended payer and amount beside the attachment in the review screen. Avoid adding a person's name to the filename.
+
+**Evidence** — `test_inventory_guardian_statements`, `web/blueprints/statements/delivery.py:63–89, 160–162, 320–336`, `pdf/generator.py:270–292`.
+
+### Make the document's purpose clear before generation
+
+The clinical export opens with all time and all six categories selected. That fits a complete transfer. A narrow request deserves a visible summary of what else travels with each category. For an attendance letter, I would make the home address optional and show the service label before generation.
+
+| Ordinary output tested | Contents observed in the fictional example |
+|---|---|
+| Session-only clinical export | Client name and file number, date, time, duration, service, clinical assessment, current narrative and amendment text including prior wording. |
+| Full clinical export | Six entries produced ten pages, including an emergency contact, profile details, both appended documents and their original filenames. |
+| Attendance report, both financial options off | Client name and home address, date, service, duration, attestation and signature label. Neither narrative appeared. |
+| Payment Record | Client name, file number, period, payment line, payor reference and totals. |
+| AirLock intake and consent renderers | The intake included submitted contact and guardian fields. Both PDFs showed typed signer, agreement, received time and invitation reference. The consent included its version and terms. Only local rendering was exercised. |
+
+**Evidence** — `test_inventory_clinical_export`, `test_inventory_export_all`, `test_inventory_session_report`, `test_inventory_billing_documents`, `test_inventory_airlock_paperwork`. See `web/templates/export.html:44–104`, `pdf/client_export.py:389–403, 605–658`, `pdf/generator.py:1080–1085, 1151–1191`, `web/blueprints/ledger.py:677–709`, `pdf/airlock_records.py:55–102, 133–143`.
+
+## Questions for the owner
+
+- Should a clinical transfer offer a separate choice for supporting documents, or should the selected entry always travel with its attachments? Either choice needs an accurate preview.
+- Should the attendance preset include a home address or practice-specific service name by default? The present report prints both from the sample record.
+
+## Verification and limits
+
+| Run | Result |
+|---|---|
+| Selected repository tests, current build | 52 passed |
+| Independent checks, current build, two runs | 14 passed and 4 failed each time |
+| Identical checks, v2.0.4 | 14 passed, 3 failed, 1 skipped because the AirLock PDF module was absent |
+
+Three failures cover the same attachment-count defect. The fourth covers the new attendance behaviour. The passing inventory checks describe the present product. Adjust them when deliberately changing a default.
+
+The selected tests covered export attachments, payment labels, provider details, Payment Records, Scribe section handling, report temporary-file conventions, stored attachment names, disposal and redaction. In particular, disposal retains an archive entry with file number, full name, contact dates and retention/deletion dates (`core/db/retention.py:230–242`). The archive is identifiable. The earlier editing review's file-number reuse finding remains separate and is not counted again.
+
+The review used fresh local clones, fictional data and the repository's isolated Flask fixtures. I read the PDFs with pypdf and inspected generated calendar text. I used email previews and the generate-only statement action. No email, calendar event or real practice data was used externally. Both Git working trees remained clean.
+
+**Scope.** This is a functional privacy review of ordinary document choices and data handling. It does not establish legal compliance or cover adversarial security testing, production storage, network behaviour, live email delivery, operating-system caches, the packaged desktop shell, a running language model or the AirLock server. The Scribe checks cover text sectioning only. This is not a security sign-off.
+
+### Reproduce
+
+Keep the companion file outside a clean checkout. From the repository root, with the project test dependencies installed, run each command in a fresh process. I used Python 3.14.8 and pytest 9.2.0. The first command prints the synthetic selections and extracted text.
+
+```sh
+python -m pytest -p no:cacheprovider -q -s --tb=short /path/to/test_edgecase_privacy_139a085.py
+python -m pytest -q -p no:cacheprovider -rs \
+  tests/test_client_export_attachments.py \
+  tests/test_report_payment_status.py \
+  tests/test_provider_on_documents.py \
+  tests/test_payment_record_filter.py \
+  tests/test_scribe_sections.py \
+  tests/test_report_temp_privacy.py \
+  tests/test_attachment_filename_privacy.py \
+  tests/test_retention_disposal_sweep.py \
+  tests/test_review_records_integrity.py::test_redaction_removes_history_and_attachments
+```

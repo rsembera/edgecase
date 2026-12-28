@@ -60,6 +60,17 @@ def _load_portion_and_profile(cursor, portion_id):
     return portion, profile
 
 
+def _statement_filename(portion):
+    """The name a statement PDF is saved and sent under.
+
+    Guardians each get their own statement for the same client and day, so
+    theirs say which one it is. Never a person's name."""
+    guardian = portion.get('guardian_number')
+    whose = f"_guardian{guardian}" if guardian else ''
+    date_str = datetime.now().strftime('%Y%m%d')
+    return f"Statement_{portion['file_number']}{whose}_{date_str}.pdf"
+
+
 def _compose_statement_email(db, portion, profile):
     """Build the default statement email for a portion.
 
@@ -157,8 +168,7 @@ def mark_sent(portion_id):
     # Generate PDF to a private temp dir (0700, randomized path). When the
     # email path is used, the path is handed to the frontend for the
     # AppleScript attach step, which deletes it afterwards.
-    date_str = datetime.now().strftime('%Y%m%d')
-    pdf_filename = f"Statement_{portion['file_number']}_{date_str}.pdf"
+    pdf_filename = _statement_filename(portion)
     temp_pdf_path = _private_pdf_dir() / pdf_filename
 
     try:
@@ -317,8 +327,7 @@ def _serve_statement_pdf(portion_id, *, as_attachment):
     columns = [col[0] for col in cursor.description]
     portion = dict(zip(columns, row))
 
-    date_str = datetime.now().strftime('%Y%m%d')
-    filename = f"Statement_{portion['file_number']}_{date_str}.pdf"
+    filename = _statement_filename(portion)
     output_path = _private_pdf_dir() / filename
 
     try:

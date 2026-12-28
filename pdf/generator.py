@@ -1287,7 +1287,10 @@ def generate_client_report_pdf(db, client_id, start_date=None, end_date=None,
         story.append(Paragraph(
             'All fees for the services listed above have been paid in full.',
             paid_style))
-    elif include_payment_status and fee_bearing_count and to_cents(billed_total) > 0:
+    elif (include_fees and include_payment_status and fee_bearing_count
+          and to_cents(billed_total) > 0):
+        # Only with fees shown: the report was asked for without amounts
+        # otherwise, and the status column still says what is owing.
         # Not settled: say exactly where things stand, at the level where
         # the numbers are true. A per-line 'Partial' cannot say which
         # session the money covered, because the payment never said.

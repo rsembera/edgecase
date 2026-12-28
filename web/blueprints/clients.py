@@ -895,6 +895,8 @@ def session_report(client_id):
 @clients_bp.route('/client/<int:client_id>/export/calculate')
 def calculate_export(client_id):
     """Calculate what will be exported (returns JSON)."""
+    from pdf.client_export import list_files, select_entries
+    
     client = db.get_client(client_id)
     if not client:
         return jsonify({'error': 'Client not found'}), 404
@@ -942,57 +944,18 @@ def calculate_export(client_id):
         if profile:
             counts['profile'] = 1
     
-    # Get all entries
-    all_entries = db.get_client_entries(client_id)
-    
-    # Count attachments
-    attachment_count = 0
-    
-    for entry in all_entries:
-        entry_class = entry['class']
-        
-        # Skip if not in requested types
-        if entry_class not in entry_types:
-            continue
-        
-        # Skip profile (counted above)
-        if entry_class == 'profile':
-            continue
-        
-        # Check date range
-        if start_date or end_date:
-            entry_date = None
-            if entry_class == 'session':
-                entry_date = entry.get('session_date')
-            elif entry_class == 'communication':
-                entry_date = entry.get('comm_date')
-            elif entry_class == 'absence':
-                entry_date = entry.get('absence_date')
-            elif entry_class == 'item':
-                entry_date = entry.get('item_date')
-            elif entry_class == 'upload':
-                entry_date = entry.get('upload_date')
-            
-            if entry_date:
-                if start_date and entry_date < start_date:
-                    continue
-                if end_date and entry_date > end_date:
-                    continue
-        
-        # Count it
-        if entry_class in counts:
-            counts[entry_class] += 1
-        
-        # Count attachments for upload entries
-        if entry_class == 'upload':
-            attachment_count += entry.get('attachment_count', 0)
+    entries = select_entries(db, client_id, entry_types, start_date, end_date)
+    for entry in entries:
+        counts[entry['class']] += 1
+    files = list_files(db, entries)
     
     total = sum(counts.values())
     
     return jsonify({
         'counts': counts,
         'total': total,
-        'attachments': attachment_count
+        'attachments': len(files),
+        'files': files
     })
 
 

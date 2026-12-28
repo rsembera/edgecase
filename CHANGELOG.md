@@ -1,5 +1,23 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 3: privacy
+
+Two defects (`docs/Outside_Review_2026-12.md`), both reproduced and fixed.
+
+- **No dollar amounts on an attendance report with fees turned off.** With
+  payment status on, a line under the table still gave the statement's
+  billed, paid and owing amounts. It now appears only when fees are
+  included; the Paid/Owing labels stay.
+- **The export page names every file that goes into the PDF.** It used to
+  count only files on Uploads and miss those on Communications, where
+  EdgeCase files copies of statements. The count and the PDF now use the
+  same selection (`select_entries`). Files that can't be put in the PDF are
+  marked, and the summary disappears when the choices change.
+- **Each guardian's statement has its own filename**, with `guardian1` or
+  `guardian2` in it. Both used to download under the same name.
+
+Tests: `tests/test_outside_review_privacy.py`.
+
 ### 2026-12-28 — Outside review, part 2: editing and locked entries
 
 The same reviewer on editing (`docs/Outside_Review_2026-12.md`): nineteen

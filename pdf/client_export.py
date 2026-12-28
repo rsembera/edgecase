@@ -735,7 +735,7 @@ def build_communication_entry_with_attachments(entry, client, styles, db):
                 
                 att_desc = att.get('description') or att['filename']
                 
-                if filename.endswith(('.png', '.jpg', '.jpeg', '.gif')):
+                if filename.endswith(IMAGE_SUFFIXES):
                     # Embed image inline
                     if os.path.exists(filepath):
                         try:
@@ -826,7 +826,7 @@ def build_upload_entry_with_attachments(entry, client, styles, db):
                 
                 att_desc = att.get('description') or att['filename']
                 
-                if filename.endswith(('.png', '.jpg', '.jpeg', '.gif')):
+                if filename.endswith(IMAGE_SUFFIXES):
                     # Embed image inline
                     if os.path.exists(filepath):
                         try:
@@ -876,6 +876,61 @@ def build_upload_entry_with_attachments(entry, client, styles, db):
     
     return elements, pdf_attachments
 
+# The entry types whose files travel with them.
+TYPES_WITH_FILES = ('communication', 'upload')
+IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.gif')
+
+ENTRY_DATE_FIELDS = {
+    'session': 'session_date',
+    'communication': 'comm_date',
+    'absence': 'absence_date',
+    'item': 'item_date',
+    'upload': 'upload_date',
+}
+
+
+def select_entries(db, client_id, entry_types, start_date=None, end_date=None):
+    """The entries an export of these types and dates holds, profile aside.
+
+    Used by the export page's count and by the PDF itself, so the two
+    cannot disagree about what is being released."""
+    chosen = []
+    for entry in db.get_client_entries(client_id):
+        field = ENTRY_DATE_FIELDS.get(entry['class'])
+        if not field or entry['class'] not in entry_types:
+            continue
+        entry_date = entry.get(field)
+        if entry_date and ((start_date and entry_date < start_date)
+                           or (end_date and entry_date > end_date)):
+            continue
+        chosen.append(entry)
+    return chosen
+
+
+def list_files(db, entries):
+    """Every file attached to these entries, and what the PDF does with it."""
+    files = []
+    for entry in entries:
+        if entry['class'] not in TYPES_WITH_FILES:
+            continue
+        for att in db.get_attachments(entry['id']):
+            name = att['filename'].lower()
+            if not name.endswith(IMAGE_SUFFIXES + ('.pdf',)):
+                outcome = 'listed'
+            elif not os.path.exists(resolve_attachment_path(att['filepath'])):
+                outcome = 'missing'
+            else:
+                outcome = 'included'
+            files.append({
+                'name': att['filename'],
+                'entry': entry.get('description') or entry['class'].capitalize(),
+                'type': entry['class'],
+                'date': format_date(entry.get(ENTRY_DATE_FIELDS[entry['class']])),
+                'outcome': outcome,
+            })
+    return files
+
+
 def generate_client_export_pdf(db, client_id, entry_types, start_date=None, end_date=None, output_path=None):
     """
     Generate a PDF export of a client's file.
@@ -924,33 +979,7 @@ def generate_client_export_pdf(db, client_id, entry_types, start_date=None, end_
             elements.extend(build_profile_entry(profile, client, styles))
             elements.append(PageBreak())
     
-    # Get all other entries
-    all_entries = db.get_client_entries(client_id)
-    
-    # Filter by date range if specified
-    if start_date or end_date:
-        filtered_entries = []
-        for entry in all_entries:
-            entry_date = None
-            if entry['class'] == 'session':
-                entry_date = entry.get('session_date')
-            elif entry['class'] == 'communication':
-                entry_date = entry.get('comm_date')
-            elif entry['class'] == 'absence':
-                entry_date = entry.get('absence_date')
-            elif entry['class'] == 'item':
-                entry_date = entry.get('item_date')
-            elif entry['class'] == 'upload':
-                entry_date = entry.get('upload_date')
-            
-            if entry_date:
-                if start_date and entry_date < start_date:
-                    continue
-                if end_date and entry_date > end_date:
-                    continue
-            
-            filtered_entries.append(entry)
-        all_entries = filtered_entries
+    all_entries = select_entries(db, client_id, entry_types, start_date, end_date)
     
     # Sort entries by date (oldest first for chronological export)
     def get_entry_sort_key(e):
@@ -978,12 +1007,6 @@ def generate_client_export_pdf(db, client_id, entry_types, start_date=None, end_
     # Build entries
     for entry in all_entries:
         entry_class = entry['class']
-        
-        if entry_class not in entry_types:
-            continue
-        
-        if entry_class == 'profile':
-            continue
         
         if entry_class == 'session':
             elements.extend(build_session_entry(entry, client, styles, signature_path, db))

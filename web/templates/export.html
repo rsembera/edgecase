@@ -101,7 +101,7 @@
             </label>
         </div>
         
-        <p class="checkbox-hint">Select which entry types to include in the export. Attachments from Upload entries will be included as separate pages.</p>
+        <p class="checkbox-hint">Select which entry types to include in the export. Files attached to Communications and Uploads go with them, and that includes copies of statements.</p>
     </div>
     
     <!-- Export Summary -->
@@ -142,7 +142,11 @@
             </div>
             <div class="total-entries">
                 <strong>Total: <span id="count-total">0</span> entries</strong>
-                <span id="attachment-note" style="display: none;"> + <span id="count-attachments">0</span> attachments</span>
+                <span id="attachment-note" style="display: none;"> + <span id="count-attachments">0</span> <span id="attachment-word">attachments</span></span>
+            </div>
+            <div id="export-files" class="export-files" style="display: none;">
+                <strong>Attached files</strong>
+                <ul id="export-files-list"></ul>
             </div>
         </div>
     </div>

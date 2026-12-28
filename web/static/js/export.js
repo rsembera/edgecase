@@ -28,6 +28,10 @@ document.addEventListener('DOMContentLoaded', function() {
         entryTypeCheckboxes.forEach(cb => cb.checked = this.checked);
     });
     
+    // A summary of earlier choices must not stay on screen
+    [allTimeCheckbox, selectAllCheckbox, ...entryTypeCheckboxes].forEach(
+        box => box.addEventListener('change', clearExportSummary));
+    
     // Update Select All when individual checkboxes change
     entryTypeCheckboxes.forEach(cb => {
         cb.addEventListener('change', function() {
@@ -70,6 +74,7 @@ function initExportPickers() {
                 const m = (date.getMonth() + 1).toString().padStart(2, '0');
                 const d = date.getDate().toString().padStart(2, '0');
                 startDateInput.value = `${y}-${m}-${d}`;
+                clearExportSummary();
             }
         });
     }
@@ -84,6 +89,7 @@ function initExportPickers() {
                 const m = (date.getMonth() + 1).toString().padStart(2, '0');
                 const d = date.getDate().toString().padStart(2, '0');
                 endDateInput.value = `${y}-${m}-${d}`;
+                clearExportSummary();
             }
         });
     }
@@ -175,6 +181,9 @@ function calculateExport() {
             } else {
                 document.getElementById('attachment-note').style.display = 'none';
             }
+            document.getElementById('attachment-word').textContent =
+                data.attachments === 1 ? 'attachment' : 'attachments';
+            showExportFiles(data.files || []);
             
             // Show summary section
             document.getElementById('export-summary').style.display = 'block';
@@ -183,6 +192,31 @@ function calculateExport() {
             console.error('Error calculating export:', error);
             showMessage('Error calculating export. Please try again.');
         });
+}
+
+/**
+ * List every attached file by name, with the entry it belongs to.
+ */
+function showExportFiles(files) {
+    const list = document.getElementById('export-files-list');
+    const notes = {
+        listed: ' (named in the PDF, but the file itself is not included)',
+        missing: ' (the file could not be found, so it is not included)'
+    };
+    list.replaceChildren(...files.map(file => {
+        const item = document.createElement('li');
+        item.textContent = `${file.name}, from “${file.entry}”, ${file.date}` +
+            (notes[file.outcome] || '');
+        return item;
+    }));
+    document.getElementById('export-files').style.display = files.length ? 'block' : 'none';
+}
+
+/**
+ * Hide the summary once the choices it describes have changed.
+ */
+function clearExportSummary() {
+    document.getElementById('export-summary').style.display = 'none';
 }
 
 /**

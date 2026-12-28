@@ -81,6 +81,21 @@
     color: #2D3748;
 }
 
+.export-files {
+    margin-top: 1rem;
+    color: #2D3748;
+}
+
+.export-files ul {
+    margin: 0.5rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.export-files li {
+    margin-bottom: 0.25rem;
+    overflow-wrap: anywhere;
+}
+
 /* Export Actions */
 .export-actions {
     display: flex;
