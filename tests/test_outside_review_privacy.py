@@ -133,6 +133,32 @@ def test_the_count_names_every_file_the_pdf_holds(client, record, kinds, names):
     assert all(f["outcome"] == "included" for f in counted["files"])
 
 
+@pytest.mark.parametrize("name,expect", [(".pdf", "included"), (".csv", "listed")])
+def test_an_items_files_travel_with_it(client, record, name, expect):
+    """Items take files too (a letter, a report), and the export left them
+    out without a word: neither in the PDF nor in the count."""
+    _, root = record
+    _submit(client, root + "/item", {
+        "description": "Letter for work", "item_date": DAY, "item_time": "13:00",
+        "base_price": "10", "fee": "10", "content": "Text", **_file("ItemPage", name)})
+    counted, text = _export(client, root, ["item"])
+    assert [f["outcome"] for f in counted["files"]] == [expect]
+    assert "ItemPage" + name in text
+    assert ("ItemPage" in [line.strip() for line in text.splitlines()]) == (name == ".pdf")
+
+
+def test_guardians_addresses_are_in_the_export(client, record):
+    _, root = record
+    _submit(client, root + "/profile", {
+        "first_name": "Piper", "last_name": "Example", "file_number": "EX701",
+        "is_minor": "1", "has_guardian2": "1", "guardian1_name": "Robin Example",
+        "guardian1_address": "1 North Street\nOttawa", "guardian2_name": "Alex Example",
+        "guardian2_address": "2 South Street", "guardian1_amount": "60",
+        "guardian2_amount": "40"})
+    _, text = _export(client, root, ["profile"])
+    assert "1 North Street / Ottawa" in text and "2 South Street" in text
+
+
 def test_a_statement_filed_by_edgecase_is_counted(client, app_db, record):
     cid, root = record
     (portion, _), = _statements(client, app_db, cid)

@@ -1,5 +1,21 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Client export: files on Items were missing
+
+Found while checking the website's documentation against the app. Neither
+outside nor inside reviews had noticed.
+
+- **Files attached to an Item (a letter, a report, a receipt) are now in the
+  client export**, and in its count. They were left out without a word, so a
+  file transferred to another practitioner was incomplete. If you have sent
+  an export for a client with files on Items, check whether they were needed.
+- Guardians' addresses are in the profile section.
+- The two near-identical copies of the attachment code became one, used by
+  every entry type that takes files. Items were missed because they had
+  neither copy.
+
+Tests: `tests/test_outside_review_privacy.py`.
+
 ### 2026-12-28 — AirLock forms get post-quantum encryption
 
 Built from `docs/AirLock_PQ_Plan.md`, with the matching change in the AirLock

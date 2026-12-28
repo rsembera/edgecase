@@ -505,13 +505,79 @@ def build_absence_entry(entry, client, styles, currency_symbol='$'):
     
     return elements
 
-def build_item_entry(entry, client, styles, currency_symbol='$'):
-    """Build PDF elements for an Item entry."""
+def _attachments(entry, kind, title, date_str, styles, db):
+    """The files on an entry: (elements for its page, PDFs to add at the end).
+
+    Images go on the page, PDFs are appended after the entries, anything else
+    is named. One copy for every entry type that takes files; list_files()
+    below describes the same thing to the export page."""
+    elements = []
+    pdf_attachments = []
+    if db:
+        attachments = db.get_attachments(entry['id'])
+        if attachments:
+            elements.append(Paragraph("Attachments", styles['SectionHeading']))
+            elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#E2E8F0')))
+            elements.append(Spacer(1, 6))
+            
+            for att in attachments:
+                filename = att['filename'].lower()
+                # Attachments are stored as UUID-named .enc files; the real
+                # location is in att['filepath'] (relative to DATA_ROOT)
+                filepath = resolve_attachment_path(att['filepath'])
+                
+                att_desc = att.get('description') or att['filename']
+                
+                if filename.endswith(IMAGE_SUFFIXES):
+                    # Embed image inline
+                    if os.path.exists(filepath):
+                        try:
+                            elements.append(Paragraph(f"<b>{esc(att_desc)}</b>", styles['FieldValue']))
+                            elements.append(Spacer(1, 4))
+                            # Decrypt if needed (attachments are encrypted at rest)
+                            if db.password:
+                                img = Image(BytesIO(decrypt_file_to_bytes(filepath, db.password)))
+                            else:
+                                img = Image(filepath)
+                            # Scale to fit page width while maintaining aspect ratio
+                            max_width = 6.5 * inch
+                            max_height = 8 * inch
+                            aspect = img.imageWidth / img.imageHeight
+                            if aspect > (max_width / max_height):
+                                img.drawWidth = max_width
+                                img.drawHeight = max_width / aspect
+                            else:
+                                img.drawHeight = max_height
+                                img.drawWidth = max_height * aspect
+                            # Don't exceed original size
+                            if img.drawWidth > img.imageWidth:
+                                img.drawWidth = img.imageWidth
+                                img.drawHeight = img.imageHeight
+                            img.hAlign = 'LEFT'
+                            elements.append(img)
+                            elements.append(Spacer(1, 8))
+                        except Exception as e:
+                            elements.append(Paragraph(f"• {esc(att_desc)} <i>(could not embed image)</i>", styles['FieldValue']))
+                    else:
+                        elements.append(Paragraph(f"• {esc(att_desc)} <i>(file not found)</i>", styles['FieldValue']))
+                        
+                elif filename.endswith('.pdf'):
+                    # Add to PDF attachments list for appending at end
+                    elements.append(Paragraph(f"• {esc(att_desc)} <i>(PDF attached at end of document)</i>", styles['FieldValue']))
+                    pdf_attachments.append((kind, title, date_str, filepath, att['filename']))
+                else:
+                    # Other file types - just list them
+                    elements.append(Paragraph(f"• {esc(att_desc)}", styles['FieldValue']))
+    return elements, pdf_attachments
+
+
+def build_item_entry_with_attachments(entry, client, styles, currency_symbol, db):
+    """Build PDF elements for an Item entry, returning elements and PDF attachments separately."""
     elements = []
     
     # Handle redacted entries with minimal metadata
     if entry.get('is_redacted'):
-        return build_redacted_entry(entry, client, styles, 'Item', 'item_date')
+        return build_redacted_entry(entry, client, styles, 'Item', 'item_date'), []
     
     title = entry.get('description', 'Item')
     elements.append(Paragraph(f"Item: {esc(title)}", styles['EntryTitle']))
@@ -544,13 +610,18 @@ def build_item_entry(entry, client, styles, currency_symbol='$'):
         content_paragraphs = markdown_to_paragraphs(entry.get('content', ''), styles)
         elements.extend(content_paragraphs)
     
+    file_elements, pdf_attachments = _attachments(entry, 'Item', title, date_str, styles, db)
+    if file_elements:
+        elements.append(Spacer(1, 12))
+        elements.extend(file_elements)
+    
     if entry.get('edit_history'):
         elements.append(Spacer(1, 12))
         elements.append(Paragraph("Edit History", styles['SectionHeading']))
         history_elements = format_edit_history(entry.get('edit_history'), styles)
         elements.extend(history_elements)
     
-    return elements
+    return elements, pdf_attachments
 
 
 def build_profile_entry(entry, client, styles):
@@ -635,6 +706,9 @@ def build_profile_entry(entry, client, styles):
                 elements.append(Paragraph(f"  Email: {esc(entry['guardian1_email'])}", styles['FieldValue']))
             if entry.get('guardian1_phone'):
                 elements.append(Paragraph(f"  Phone: {esc(entry['guardian1_phone'])}", styles['FieldValue']))
+            if entry.get('guardian1_address'):
+                address = ' / '.join(entry['guardian1_address'].splitlines())
+                elements.append(Paragraph(f"  Address: {esc(address)}", styles['FieldValue']))
         
         if entry.get('has_guardian2') and entry.get('guardian2_name'):
             elements.append(Spacer(1, 6))
@@ -643,6 +717,9 @@ def build_profile_entry(entry, client, styles):
                 elements.append(Paragraph(f"  Email: {esc(entry['guardian2_email'])}", styles['FieldValue']))
             if entry.get('guardian2_phone'):
                 elements.append(Paragraph(f"  Phone: {esc(entry['guardian2_phone'])}", styles['FieldValue']))
+            if entry.get('guardian2_address'):
+                address = ' / '.join(entry['guardian2_address'].splitlines())
+                elements.append(Paragraph(f"  Address: {esc(address)}", styles['FieldValue']))
         
         elements.append(Spacer(1, 12))
     
@@ -670,7 +747,6 @@ def build_profile_entry(entry, client, styles):
 def build_communication_entry_with_attachments(entry, client, styles, db):
     """Build PDF elements for a Communication entry, returning elements and PDF attachments separately."""
     elements = []
-    pdf_attachments = []
     
     # Handle redacted entries with minimal metadata
     if entry.get('is_redacted'):
@@ -718,64 +794,10 @@ def build_communication_entry_with_attachments(entry, client, styles, db):
         content_paragraphs = markdown_to_paragraphs(entry.get('content', ''), styles)
         elements.extend(content_paragraphs)
     
-    # Handle attachments
-    if db:
-        attachments = db.get_attachments(entry['id'])
-        if attachments:
-            elements.append(Spacer(1, 12))
-            elements.append(Paragraph("Attachments", styles['SectionHeading']))
-            elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#E2E8F0')))
-            elements.append(Spacer(1, 6))
-            
-            for att in attachments:
-                filename = att['filename'].lower()
-                # Attachments are stored as UUID-named .enc files; the real
-                # location is in att['filepath'] (relative to DATA_ROOT)
-                filepath = resolve_attachment_path(att['filepath'])
-                
-                att_desc = att.get('description') or att['filename']
-                
-                if filename.endswith(IMAGE_SUFFIXES):
-                    # Embed image inline
-                    if os.path.exists(filepath):
-                        try:
-                            elements.append(Paragraph(f"<b>{esc(att_desc)}</b>", styles['FieldValue']))
-                            elements.append(Spacer(1, 4))
-                            # Decrypt if needed (attachments are encrypted at rest)
-                            if db.password:
-                                img = Image(BytesIO(decrypt_file_to_bytes(filepath, db.password)))
-                            else:
-                                img = Image(filepath)
-                            # Scale to fit page width (max 6.5 inches) while maintaining aspect ratio
-                            max_width = 6.5 * inch
-                            max_height = 8 * inch
-                            aspect = img.imageWidth / img.imageHeight
-                            if aspect > (max_width / max_height):
-                                img.drawWidth = max_width
-                                img.drawHeight = max_width / aspect
-                            else:
-                                img.drawHeight = max_height
-                                img.drawWidth = max_height * aspect
-                            # Don't exceed original size
-                            if img.drawWidth > img.imageWidth:
-                                img.drawWidth = img.imageWidth
-                                img.drawHeight = img.imageHeight
-                            img.hAlign = 'LEFT'
-                            elements.append(img)
-                            elements.append(Spacer(1, 8))
-                        except Exception as e:
-                            elements.append(Paragraph(f"• {esc(att_desc)} <i>(could not embed image)</i>", styles['FieldValue']))
-                    else:
-                        elements.append(Paragraph(f"• {esc(att_desc)} <i>(file not found)</i>", styles['FieldValue']))
-                        
-                elif filename.endswith('.pdf'):
-                    # Add to PDF attachments list for appending at end
-                    elements.append(Paragraph(f"• {esc(att_desc)} <i>(PDF attached at end of document)</i>", styles['FieldValue']))
-                    entry_date = format_date(entry.get('comm_date'))
-                    pdf_attachments.append(('Communication', title, entry_date, filepath, att['filename']))
-                else:
-                    # Other file types - just list them
-                    elements.append(Paragraph(f"• {esc(att_desc)}", styles['FieldValue']))
+    file_elements, pdf_attachments = _attachments(entry, 'Communication', title, date_str, styles, db)
+    if file_elements:
+        elements.append(Spacer(1, 12))
+        elements.extend(file_elements)
     
     if entry.get('edit_history'):
         elements.append(Spacer(1, 12))
@@ -789,7 +811,6 @@ def build_communication_entry_with_attachments(entry, client, styles, db):
 def build_upload_entry_with_attachments(entry, client, styles, db):
     """Build PDF elements for an Upload entry, returning elements and PDF attachments separately."""
     elements = []
-    pdf_attachments = []
     
     title = entry.get('description', 'Upload')
     elements.append(Paragraph(f"Upload: {esc(title)}", styles['EntryTitle']))
@@ -810,63 +831,8 @@ def build_upload_entry_with_attachments(entry, client, styles, db):
         elements.extend(content_paragraphs)
         elements.append(Spacer(1, 12))
     
-    # Handle attachments
-    if db:
-        attachments = db.get_attachments(entry['id'])
-        if attachments:
-            elements.append(Paragraph("Attachments", styles['SectionHeading']))
-            elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#E2E8F0')))
-            elements.append(Spacer(1, 6))
-            
-            for att in attachments:
-                filename = att['filename'].lower()
-                # Attachments are stored as UUID-named .enc files; the real
-                # location is in att['filepath'] (relative to DATA_ROOT)
-                filepath = resolve_attachment_path(att['filepath'])
-                
-                att_desc = att.get('description') or att['filename']
-                
-                if filename.endswith(IMAGE_SUFFIXES):
-                    # Embed image inline
-                    if os.path.exists(filepath):
-                        try:
-                            elements.append(Paragraph(f"<b>{esc(att_desc)}</b>", styles['FieldValue']))
-                            elements.append(Spacer(1, 4))
-                            # Decrypt if needed (attachments are encrypted at rest)
-                            if db.password:
-                                img = Image(BytesIO(decrypt_file_to_bytes(filepath, db.password)))
-                            else:
-                                img = Image(filepath)
-                            # Scale to fit page width while maintaining aspect ratio
-                            max_width = 6.5 * inch
-                            max_height = 8 * inch
-                            aspect = img.imageWidth / img.imageHeight
-                            if aspect > (max_width / max_height):
-                                img.drawWidth = max_width
-                                img.drawHeight = max_width / aspect
-                            else:
-                                img.drawHeight = max_height
-                                img.drawWidth = max_height * aspect
-                            # Don't exceed original size
-                            if img.drawWidth > img.imageWidth:
-                                img.drawWidth = img.imageWidth
-                                img.drawHeight = img.imageHeight
-                            img.hAlign = 'LEFT'
-                            elements.append(img)
-                            elements.append(Spacer(1, 8))
-                        except Exception as e:
-                            elements.append(Paragraph(f"• {esc(att_desc)} <i>(could not embed image)</i>", styles['FieldValue']))
-                    else:
-                        elements.append(Paragraph(f"• {esc(att_desc)} <i>(file not found)</i>", styles['FieldValue']))
-                        
-                elif filename.endswith('.pdf'):
-                    # Add to PDF attachments list for appending at end
-                    elements.append(Paragraph(f"• {esc(att_desc)} <i>(PDF attached at end of document)</i>", styles['FieldValue']))
-                    entry_date = format_date(entry.get('upload_date'))
-                    pdf_attachments.append(('Upload', title, entry_date, filepath, att['filename']))
-                else:
-                    # Other file types - just list them
-                    elements.append(Paragraph(f"• {esc(att_desc)}", styles['FieldValue']))
+    file_elements, pdf_attachments = _attachments(entry, 'Upload', title, date_str, styles, db)
+    elements.extend(file_elements)
     
     if entry.get('edit_history'):
         elements.append(Spacer(1, 12))
@@ -877,7 +843,7 @@ def build_upload_entry_with_attachments(entry, client, styles, db):
     return elements, pdf_attachments
 
 # The entry types whose files travel with them.
-TYPES_WITH_FILES = ('communication', 'upload')
+TYPES_WITH_FILES = ('communication', 'item', 'upload')
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.gif')
 
 ENTRY_DATE_FIELDS = {
@@ -1017,7 +983,10 @@ def generate_client_export_pdf(db, client_id, entry_types, start_date=None, end_
         elif entry_class == 'absence':
             elements.extend(build_absence_entry(entry, client, styles, currency_symbol))
         elif entry_class == 'item':
-            elements.extend(build_item_entry(entry, client, styles, currency_symbol))
+            entry_elements, entry_pdfs = build_item_entry_with_attachments(
+                entry, client, styles, currency_symbol, db)
+            elements.extend(entry_elements)
+            pdf_attachments.extend(entry_pdfs)
         elif entry_class == 'upload':
             entry_elements, entry_pdfs = build_upload_entry_with_attachments(entry, client, styles, db)
             elements.extend(entry_elements)
