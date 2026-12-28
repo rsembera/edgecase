@@ -42,7 +42,7 @@
                 <tr class="al-{{ r.status }}">
                     <td>{{ r.label }}</td>
                     <td class="al-value">{{ r.on_file_display or '—' }}</td>
-                    <td class="al-value">{{ r.submitted_display or '—' }}</td>
+                    <td class="al-value">{{ r.submitted_display or '—' }}{% if r.note %}<br><small class="al-muted">{{ r.note }}</small>{% endif %}</td>
                     <td class="al-actions">{% if r.status in ('changed', 'new') %}
                         <label class="checkbox-label-inline">
                             <input type="checkbox" name="keep" value="{{ r.key }}" class="checkbox-auto"> Reject

@@ -340,6 +340,12 @@ def review_rows(db, client_id, intake, is_minor) -> list:
                      "submitted": submitted, "on_file": held, "status": status,
                      "submitted_display": labels.get(submitted, submitted),
                      "on_file_display": labels.get(held, held)})
+    by_key = {r["key"]: r for r in rows}
+    if by_key["text_number"]["submitted"] == "none":
+        contact = by_key["preferred_contact"]
+        if contact["status"] == "blank" and contact["on_file"] == "text":
+            contact["note"] = ("Import clears “Text Message”, because the client asked "
+                               "not to be texted.")
     return rows
 
 
@@ -416,6 +422,16 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
     name_updates = {r["column"]: r["submitted"] for r in apply if r["where"] == "client"}
     profile_updates = {r["column"]: r["submitted"] for r in apply if r["where"] == "profile"}
     existing = db.get_profile_entry(client_id)
+
+    def after(column):
+        return profile_updates.get(column, (existing or {}).get(column)) or ""
+
+    if after("preferred_contact") == "text" and after("text_number") == "none":
+        # "Don't text me" beside "prefers a text": the first one wins.
+        apply = [r for r in apply if r["key"] != "preferred_contact"]
+        apply.append(dict(next(r for r in rows if r["key"] == "preferred_contact"),
+                          submitted=""))
+        profile_updates["preferred_contact"] = ""
     if inv["is_minor"]:
         profile_updates["is_minor"] = 1
         guardians = intake["guardians"]
@@ -424,7 +440,8 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
             # 0 / 0 would bill nobody.
             profile_updates.setdefault("guardian1_pays_percent", 100.0)
             profile_updates.setdefault("guardian2_pays_percent", 0.0)
-        if len(guardians) > 1:
+        # Not from the number submitted: the name may have been rejected.
+        if len(guardians) > 1 and after("guardian2_name"):
             profile_updates["has_guardian2"] = 1
     changed_labels = [r["label"] for r in apply]
 
@@ -482,8 +499,8 @@ def import_client(db, invitation_id, intake: dict, consent: dict | None, *,
             docs.append((f"Consent_{file_number}.pdf", "Signed consent (AirLock)", consent_pdf))
         for display, description, pdf_bytes in docs:
             path = target / f"{uuid.uuid4()}.enc"
+            written.append(path)      # before the write, which can stop halfway
             path.write_bytes(pdf_bytes)
-            written.append(path)
             if db.password:
                 encrypt_file(str(path), db.password)
             try:

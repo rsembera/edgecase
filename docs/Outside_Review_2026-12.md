@@ -670,3 +670,28 @@ failed. Its tests are kept in `tests/test_outside_review_billing_2.py`.
 | 13 | Medium | An equal credit can leave a guardian a cent out and block billing | **Fixed** |
 | 14 | Medium | To-date figures include future entries | **Fixed** |
 | Design | | Whose tax has been collected? | **Changed as suggested:** each guardian's payment carries the tax on their own statement |
+
+---
+
+# AirLock · Functional review
+
+28 December 2026, by ChatGPT, from AirLock `690d3c2` and EdgeCase `6ce24c9`,
+running both. It declined to look for security weaknesses. All thirteen
+findings reproduced. Its tests are kept in
+`tests/test_airlock_outside_review.py`.
+
+| # | Rating | Finding | Outcome |
+|---|---|---|---|
+| 1 | High | Replacing an expired link deletes forms EdgeCase hadn't collected | **Fixed,** and for revoking and dismissing too |
+| 2 | High | On a link longer than 30 days, a form can be removed and the client still told all is received | **Fixed** (server): the link asks for it again |
+| 3 | High | A correction sent after a lost reply is dropped behind a success message | **Fixed** (page): the client is told it wasn't sent |
+| 4 | Medium | A long multi-line answer blocks the import | **Fixed** |
+| 5 | Medium | A Chinese name is black boxes on the signed PDFs | **Fixed** on every PDF, for any alphabet |
+| 6 | Medium | Both PDFs carry the later form's time | **Fixed** |
+| 7 | Medium | "Don't text me" leaves text as the preferred method | **Fixed** |
+| 8 | Medium | Consent wording can be saved that no client can send back | **Fixed:** refused when it is saved |
+| 9 | Low | A cut-off reply strands the page | **Fixed** (page) |
+| 10 | Low | Rejecting the second guardian's name still adds one | **Fixed** |
+| 11 | Low | A failed write leaves a partial file | **Fixed** |
+| 12 | Low | Forms can stay up to an hour past 30 days | Removed at 30 days rather than after; still checked hourly, and the README says so |
+| 13 | Low | The service won't start on an IPv6 private address | **Fixed** (server) |

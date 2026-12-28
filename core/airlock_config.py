@@ -22,6 +22,10 @@ from io import BytesIO
 from pathlib import Path
 
 MAX_CONSENT = 50_000
+# The client's browser sends the wording back with the signature, and the
+# server takes 64 KB of encrypted text. This is what fits, counted as it
+# travels: an accented letter is two bytes, a line break is two.
+MAX_CONSENT_BYTES = 45_000
 MAX_LOGO_BYTES = 300 * 1024
 LOGO_BOX = (600, 300)
 
@@ -56,8 +60,11 @@ def load_config(db):
 def validate_config(data):
     """Form input -> clean config. Raises ValueError on a problem."""
     consent = str(data.get("consent_text") or "").replace("\r\n", "\n").strip()
-    if len(consent) > MAX_CONSENT:
-        raise ValueError("Consent text is too long")
+    size = len(json.dumps(consent, ensure_ascii=False).encode("utf-8"))
+    if len(consent) > MAX_CONSENT or size > MAX_CONSENT_BYTES:
+        raise ValueError("The consent text is too long to send. Shorten it to about "
+                         f"{len(consent) * MAX_CONSENT_BYTES // size:,} characters "
+                         f"(it is {len(consent):,}).")
     return {"consent_text": consent}
 
 

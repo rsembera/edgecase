@@ -71,6 +71,8 @@ def _signature_block(styles, attestation, received_at, invitation, extra=()):
 
 
 def render_intake_pdf(db, intake, invitation, received_at, assets_path) -> bytes:
+    # Each form is its own record, with the time that form arrived.
+    received_at = intake.get("received_at") or received_at
     styles, story = _doc(db, "Client Intake", assets_path)
     f = intake["fields"]
     rows = []
@@ -82,7 +84,8 @@ def render_intake_pdf(db, intake, invitation, received_at, assets_path) -> bytes
         rows.append([Paragraph(esc(label), styles["ALSmall"]),
                      Paragraph(_multiline(value), styles["ALBody"])])
     if rows:
-        table = Table(rows, colWidths=[1.9 * inch, 5.1 * inch])
+        # splitInRow: a long answer can be taller than a page.
+        table = Table(rows, colWidths=[1.9 * inch, 5.1 * inch], splitInRow=1)
         table.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#dddddd")),
@@ -132,6 +135,7 @@ def _markdown_flowables(text, styles):
 
 def render_consent_pdf(db, consent, invitation, received_at, versions,
                        assets_path) -> bytes:
+    received_at = consent.get("received_at") or received_at
     title = "Consent to Treatment"
     if invitation.get("is_minor"):
         title += " (signed by parent / guardian)"

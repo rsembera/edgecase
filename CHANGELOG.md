@@ -1,5 +1,33 @@
 # EdgeCase Equalizer - Changelog
 
+### 2026-12-28 — Outside review, part 5: AirLock (functional half, by ChatGPT)
+
+Thirteen findings, all reproduced here and all fixed. ChatGPT declined the
+security half; that review is separate. Changes to the server itself are in
+the AirLock repository.
+
+- **Replacing or closing an invitation no longer deletes forms that had
+  already arrived.** If the client finished and EdgeCase hadn't checked since,
+  a new invitation closed the old one, and the next check deleted its forms
+  unseen. EdgeCase now looks on the server first, and won't replace an expired
+  invitation if it can't.
+- **Names print whatever alphabet they are in, on every PDF.** The PDFs' font
+  has only Western European letters, so Wałęsa, Đặng or 林美玲 came out as
+  black boxes, on signed consents too. DejaVu Sans is bundled
+  (`pdf/fonts/`, 740 KB); Chinese, Japanese and Korean use a font from the
+  computer (`pdf/unicode_fonts.py`). Copies already filed are not redone.
+- A long intake answer with many lines could not be imported at all: it was
+  taller than a page.
+- Each PDF shows when that form arrived, not when the later of the two did.
+- "Please don't text me" clears a preference for text messages on file. The
+  review screen says so.
+- Consent wording too long for the client's browser to send back is refused
+  when it is saved, with the length that fits.
+- Rejecting the second guardian's name no longer leaves a blank second
+  guardian. A failed write no longer leaves a partial file behind.
+
+Tests: `tests/test_airlock_outside_review.py`.
+
 ### 2026-12-28 — Outside review, part 4: billing (by ChatGPT, running the code)
 
 Fourteen defects and one design question, reported against `e6f8107`. Five

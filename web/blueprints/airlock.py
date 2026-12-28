@@ -30,6 +30,8 @@ db = None
 # reflected into the page.
 MESSAGES = {
     'revoked': ('ok', 'Invitation revoked.'),
+    'arrived': ('warn', 'The forms had already come in. Review them, then import or '
+                        'discard them.'),
     'dismissed': ('ok', 'Expired invitation dismissed.'),
     'revoke_remote_failed': ('warn', 'Revoked here, but the AirLock server could not be '
                                      'told. The link may keep working until it expires; '
@@ -147,9 +149,11 @@ def _open(inv, subs):
             plaintext = airlock_crypto.decrypt_envelope(sub['envelope'], keys, aad)
             if form == 'intake':
                 intake = parse_intake(plaintext, inv['is_minor'])
+                intake['received_at'] = sub['received_at']
                 versions['config_version'] = sub['config_version']
             else:
                 consent = parse_consent(plaintext)
+                consent['received_at'] = sub['received_at']
                 versions['consent_version'] = sub['consent_version']
                 problem = ai.consent_version_problem(
                     consent, sub['consent_version'],
@@ -232,6 +236,12 @@ def _invitations_with_error(error, status=200):
     return _render_invitations(error=error, status=status)
 
 
+def _expired_invitations(client_id):
+    return [i for i in db.list_intake_invitations(include_closed=True)
+            if i['client_id'] == client_id
+            and db.invitation_effective_status(i) == 'expired']
+
+
 def _client_name(client):
     return " ".join(p for p in (client.get('first_name'), client.get('last_name')) if p)
 
@@ -247,15 +257,30 @@ def invite(client_id):
     if client is None:
         return "Client not found", 404
     profile = db.get_profile_entry(client_id) or {}
+    expired = _expired_invitations(client_id)
+    unchecked = None
+    if expired and request.method in ('GET', 'POST'):
+        # A new invitation closes the expired one, and what a closed one holds
+        # is deleted at the next check. Its forms may have arrived since the
+        # last one, so look before offering to replace it.
+        try:
+            _fetch()
+        except AirLockConnectionError as e:
+            unchecked = str(e)
     in_progress, in_progress_id = db.client_intake_in_progress(client_id)
     ctx = {'client': client, 'name': _client_name(client), 'profile': profile,
            'in_progress': in_progress, 'in_progress_id': in_progress_id,
            'ttl_days': db.get_setting('airlock_ttl_days', '14'),
-           'has_consent': bool(airlock_config.load_config(db)['consent_text'])}
+           'has_consent': bool(airlock_config.load_config(db)['consent_text']),
+           'half_done': any(i['forms_done'] for i in _expired_invitations(client_id))}
     if request.method != 'POST':  # GET, and the HEAD probe base.html sends before navigating
         return render_template('airlock_invite.html', **ctx)
     if in_progress:   # one invitation per client at a time (decided 2026-09-30)
         return render_template('airlock_invite.html', **ctx), 409
+    if unchecked:
+        return render_template('airlock_invite.html', error=(
+            f'{unchecked} The invitation was not created: forms sent under the expired '
+            'one may be waiting on the server.'), **ctx), 502
 
     forms = ('intake', 'consent') if request.form.get('forms', 'both') == 'both' else ('intake',)
     if 'consent' in forms and not ctx['has_consent']:
@@ -306,13 +331,19 @@ def revoke(invitation_id):
     if redirect_resp:
         return redirect_resp
     inv = db.get_intake_invitation(invitation_id)
-    if inv is None or not db.revoke_intake_invitation(invitation_id):
+    if inv is None or inv['status'] in ('imported', 'revoked'):
         return redirect(url_for('airlock.invitations'))
     msg = 'dismissed' if db.invitation_effective_status(inv) == 'expired' else 'revoked'
+    # The server first, so nothing more can arrive; then see whether the forms
+    # already had. Closing it here too would delete them unseen.
     try:
         airlock_client.client_from_settings(db).revoke_invitation(inv['token_hash'])
+        _fetch()
     except AirLockConnectionError:
         msg = 'revoke_remote_failed'
+    if db.get_intake_invitation(invitation_id)['status'] == 'complete':
+        return redirect(url_for('airlock.invitations', msg='arrived'))
+    db.revoke_intake_invitation(invitation_id)
     return redirect(url_for('airlock.invitations', msg=msg))
 
 

@@ -37,6 +37,13 @@
         the PIN another way, such as on your consultation call. What they submit comes back to
         this file: you review it beside what’s already here before anything changes.</p>
 
+    {% if half_done %}
+    <div class="al-notice warn">
+        {{ name }} sent one of the two forms before the last link expired. A new
+        invitation asks for both again, and the one already sent is deleted.
+    </div>
+    {% endif %}
+
     <form method="post" action="{{ url_for('airlock.invite', client_id=client.id) }}" class="al-invite">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group">

@@ -68,6 +68,7 @@ include = ["core*", "web*", "utils*", "pdf*", "ai*"]
 
 [tool.setuptools.package-data]
 "web" = ["templates/**/*", "static/**/*"]
+"pdf" = ["fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -19,6 +19,7 @@ from core.config import get_assets_path
 from core.billing import entry_fee, entry_tax, payer_lines
 from core.money import dec, quantize_cents, to_cents, get_currency_symbol, format_currency
 from core.db.providers import provider_line
+from pdf.unicode_fonts import needs_font, with_fonts
 from io import BytesIO
 from xml.sax.saxutils import escape as _xml_escape
 
@@ -31,7 +32,14 @@ def esc(value):
     """
     if value is None:
         return ''
-    return _xml_escape(str(value))
+    return with_fonts(str(value), _xml_escape)
+
+
+def cell(value, style):
+    """Text for a table cell. A plain string is drawn in the table's own font,
+    so one with letters that font lacks goes in as a Paragraph."""
+    text = '' if value is None else str(value)
+    return Paragraph(esc(text), style) if needs_font(text) else text
 
 
 def entry_payment_labels(entries, paid_total):
@@ -504,7 +512,7 @@ class StatementPDFGenerator:
                 total_tax += item['tax']
                 data.append([
                     item['date'],
-                    item['service'],
+                    cell(item['service'], self.styles['Normal']),
                     item['duration'],
                     self._format_currency(item['base'], currency_code),
                     self._format_currency(item['tax'], currency_code) if item['tax'] != 0 else '—'
@@ -531,7 +539,7 @@ class StatementPDFGenerator:
                 total += item['fee']
                 data.append([
                     item['date'],
-                    item['service'],
+                    cell(item['service'], self.styles['Normal']),
                     item['duration'],
                     self._format_currency(item['fee'], currency_code)
                 ])
@@ -1136,6 +1144,7 @@ def generate_client_report_pdf(db, client_id, start_date=None, end_date=None,
         else:
             continue
         
+        description = cell(description, generator.styles['Normal'])
         date_str = datetime.fromtimestamp(entry_date).strftime('%Y-%m-%d') if entry_date else ''
         duration_str = f"{duration} mins." if duration else ''
 
