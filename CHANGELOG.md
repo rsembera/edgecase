@@ -3,7 +3,7 @@
 Each release's full notes are on the
 [releases page](https://github.com/rsembera/edgecase/releases).
 
-## 2.1 "Brackett"
+## 2.1 "Brackett" (December 2026)
 
 The last planned release with installers. Later versions will be source code
 only.
