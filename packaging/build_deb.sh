@@ -51,7 +51,7 @@ Version: $VERSION
 Section: office
 Priority: optional
 Architecture: amd64
-Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1
+Depends: python3 (>= ${PYVER}), python3 (<< ${PYVER%.*}.$((${PYVER#*.} + 1))), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1
 Maintainer: Richard Sembera <richard@lightinextension.ca>
 Description: EdgeCase Equalizer - Practice management for independent therapists
  A local-first practice management application, designed to support
@@ -61,9 +61,10 @@ EOF
 
 cat > "$STAGE/usr/bin/edgecase" << 'EOF'
 #!/bin/bash
+# Not "source activate": that file holds the path the venv was built in, so
+# until 2.1 the package only started on the machine that built it.
 cd /opt/edgecase
-source venv/bin/activate
-exec python desktop.py "$@"
+exec venv/bin/python desktop.py "$@"
 EOF
 chmod +x "$STAGE/usr/bin/edgecase"
 
@@ -82,5 +83,13 @@ EOF
 echo "== dpkg-deb"
 cd "$REPO/packaging/deb"
 dpkg-deb --build --root-owner-group "$PKG" > /dev/null
+
+echo "== Starts without the build folder"
+rm -rf "$STAGE"
+CHECK="$(mktemp -d)"
+dpkg-deb -x "$PKG.deb" "$CHECK"
+grep -qx 'exec venv/bin/python desktop.py "$@"' "$CHECK/usr/bin/edgecase"
+( cd "$CHECK/opt/edgecase" && EDGECASE_DATA="$CHECK/data" venv/bin/python -c "import desktop, sqlcipher3, gi, web.cli; print('ok')" )
+rm -rf "$CHECK"
 ls -la "$PKG.deb"
 sha256sum "$PKG.deb"

@@ -8,7 +8,7 @@ This document describes how to build the Linux .deb package for EdgeCase Equaliz
 
 ## Prerequisites
 
-- Debian/Ubuntu-based Linux system
+- Debian 13: the package runs only on the Python version it is built with
 - Python 3.13 with venv support
 - `dpkg-deb` (comes with Debian/Ubuntu)
 - System packages: `python3-gi` (PyGObject/GTK bindings)
