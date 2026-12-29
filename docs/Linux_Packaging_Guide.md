@@ -193,4 +193,4 @@ See `setup_app.py` for py2app configuration. The DMG is created manually using:
 5. Staple the notarization ticket
 6. Create DMG with background image
 
-The macOS app icon is at `assets/icon.icns`.
+The macOS app icon is at `packaging/icons/edgecase.icns`.
