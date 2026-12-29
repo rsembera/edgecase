@@ -5,8 +5,22 @@ test client wired to a fresh temp-file database with an authenticated session, s
 handlers run end-to-end against the real data layer without master-password / key
 derivation. Tests-only — nothing here touches the production checkout.
 """
+import atexit
 import os
+import shutil
+import sys
 import tempfile
+from pathlib import Path
+
+# ============================================================================
+# NEVER BESIDE REAL RECORDS. On 2026-12-29 a test's clean-up line was given an
+# empty path, which means the current folder, and deleted a working copy with
+# the practice's real data in it. The tests refuse to start in a copy that
+# has a database: use a separate clone.
+# ============================================================================
+ROOT = Path(__file__).resolve().parent.parent
+if any((ROOT / name).exists() for name in ("data/edgecase.db", "data/.keyinfo", "attachments")):
+    sys.exit(f"\nNOT RUN: {ROOT} holds real records. Run the tests in a separate clone.\n")
 
 # ============================================================================
 # THE TWO-VARIABLE KDF SWITCH — set BEFORE any project import, because
@@ -26,7 +40,13 @@ import tempfile
 # facts are pinned in tests/test_kdf_cost.py, along with the production
 # numbers and a full-cost round trip. A real install sets neither.
 # ============================================================================
-os.environ["EDGECASE_DATA"] = tempfile.mkdtemp(prefix="edgecase-suite-")
+# Everything the suite writes goes in one folder, removed at the end. Tests
+# left some 40 files in /tmp per run until 2026-12-29. The suite also runs
+# from inside that folder, so a relative path can't reach the repository.
+_SUITE_TMP = tempfile.mkdtemp(prefix="edgecase-suite-")
+atexit.register(shutil.rmtree, _SUITE_TMP, ignore_errors=True)
+tempfile.tempdir = os.environ["TMPDIR"] = _SUITE_TMP
+os.environ["EDGECASE_DATA"] = tempfile.mkdtemp(prefix="data-")
 os.environ["EDGECASE_FAST_KDF"] = "1"
 
 import time
@@ -35,6 +55,8 @@ import pytest
 
 from core.database import Database
 from web.app import app as flask_app, init_all_blueprints
+
+os.chdir(_SUITE_TMP)
 
 
 @pytest.fixture(autouse=True)

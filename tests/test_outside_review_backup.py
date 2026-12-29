@@ -130,7 +130,8 @@ def fail(src, dst, *a, **kw):
 shutil.copy2 = fail
 import web.app
 """
-    result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(__file__).resolve().parent.parent,
+                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert "simulated I/O failure" in result.stdout
     assert f.exists() and list(b.BACKUPS_DIR.glob("pre_restore*.zip"))
@@ -434,7 +435,7 @@ def test_restore_marker_write_failure(db, monkeypatch):
     with pytest.raises(OSError, match="simulated interrupted"):
         b.prepare_restore_from_point(point, db=db)
     startup = subprocess.run([sys.executable, "-B", "-c", "import web.app"],
-                             capture_output=True, text=True)
+                             cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True)
     assert startup.returncode == 0, startup.stderr[-350:]
     assert b.check_restore_pending() is None
 

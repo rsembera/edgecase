@@ -294,13 +294,18 @@ def mark_sent(portion_id):
             'skip_email': True
         })
     else:
+        # Only the Mac Mail step attaches this copy (and then deletes it). The
+        # mailto step downloads the statement from its own route.
+        for_mail = email_method == 'applescript'
+        if not for_mail:
+            shutil.rmtree(temp_pdf_path.parent, ignore_errors=True)
         return jsonify({
             'success': True,
             'email_method': email_method,
             'recipient_email': recipient_email,
             'subject': email_subject,
             'body': email_body,
-            'pdf_path': str(temp_pdf_path),
+            'pdf_path': str(temp_pdf_path) if for_mail else '',
             'email_from': email_from
         })
 
@@ -382,6 +387,25 @@ def describe_applescript_failure(stderr):
     if '-1743' in stderr or 'Not authorized to send Apple events' in stderr:
         return AUTOMATION_DENIED_MSG
     return stderr
+
+
+def _remove_temp_pdf(pdf_path):
+    """Delete the readable copy made for Mail. Only ever deletes under the
+    system temp dir (the path comes from the client). PDFs live in a private
+    edgecase- mkdtemp dir, so the whole dir goes, not just the file."""
+    if not pdf_path:
+        return
+    try:
+        pdf = Path(pdf_path).resolve()
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        if pdf.exists() and tmp_root in pdf.parents:
+            parent = pdf.parent
+            if parent != tmp_root and parent.name.startswith('edgecase-'):
+                shutil.rmtree(parent, ignore_errors=True)
+            else:
+                pdf.unlink()
+    except OSError:
+        pass
 
 
 @statements_bp.route('/send-applescript-email', methods=['POST'])
@@ -471,23 +495,6 @@ def send_applescript_email():
             timeout=60
         )
         
-        # Clean up temp PDF after AppleScript has attached it. Only ever
-        # delete paths under the system temp dir (the path comes from the
-        # client); PDFs now live in a private edgecase- mkdtemp dir, so
-        # remove that whole dir, not just the file.
-        if pdf_path:
-            try:
-                pdf_path_obj = Path(pdf_path).resolve()
-                tmp_root = Path(tempfile.gettempdir()).resolve()
-                if pdf_path_obj.exists() and tmp_root in pdf_path_obj.parents:
-                    parent = pdf_path_obj.parent
-                    if parent != tmp_root and parent.name.startswith('edgecase-'):
-                        shutil.rmtree(parent, ignore_errors=True)
-                    else:
-                        pdf_path_obj.unlink()
-            except OSError:
-                pass  # Non-critical, OS will eventually clean temp
-        
         if result.returncode != 0:
             return jsonify({'success': False,
                             'error': describe_applescript_failure(result.stderr)})
@@ -501,3 +508,7 @@ def send_applescript_email():
         )})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
+    finally:
+        # Whatever happened: Mail has its copy by now, or never will (the
+        # page then downloads the statement afresh for the mailto fallback).
+        _remove_temp_pdf(pdf_path)

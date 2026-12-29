@@ -18,6 +18,8 @@ only.
 - Billing fixes, including payments on cancelled statements, guardians' shares
   and tax rounding.
 - Exports include the files attached to Items.
+- Emailing a statement no longer leaves an unencrypted copy in the computer's
+  temporary folder.
 - Names in any alphabet print properly in PDFs.
 - New: a wait list, online intake through your own AirLock server, reversing a
   payment, and AI Scribe for long notes.

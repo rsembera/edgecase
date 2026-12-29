@@ -9,6 +9,8 @@ it needs its own harness with the attachment dir redirected.
 import time
 from datetime import datetime
 
+import pytest
+
 RANGE = {"start": "2026-06-01", "end": "2026-06-30"}
 
 
@@ -430,9 +432,8 @@ def test_mark_sent_records_edited_email_in_communication(
 
     assert _portions(app_db, cid)[0]["status"] == "sent"
 
-    # The email path leaves the temp PDF for the frontend attach step;
-    # clean it up here so the test leaves nothing behind.
-    shutil.rmtree(Path(payload["pdf_path"]).parent, ignore_errors=True)
+    # The default method (mailto) downloads the statement itself.
+    assert payload["pdf_path"] == ""
 
 
 def test_statement_pdf_renders_previous_balance_block(client, app_db, tmp_path):
@@ -666,3 +667,35 @@ def test_same_day_range_is_not_inverted(client, app_db):
                       query_string={"start": "2026-09-15", "end": "2026-09-15"})
     assert resp.status_code == 200
     assert cid in {c["id"] for c in resp.get_json()["clients"]}
+
+
+# --- no readable statement is left in the temp folder ---
+
+def _left_behind():
+    import tempfile
+    from pathlib import Path
+    return set(Path(tempfile.gettempdir()).glob("edgecase-*/*.pdf"))
+
+
+@pytest.mark.parametrize("method", ["mailto", "applescript"])
+def test_emailing_a_statement_leaves_no_readable_copy(client, app_db, monkeypatch, method):
+    """With the mailto setting nothing uses the temp copy, and nothing
+    deleted it: the statement sat there unencrypted (found 2026-12-29)."""
+    import subprocess
+    app_db.set_setting("email_method", method)
+    before = _left_behind()
+    cid = _make_client(app_db)
+    _add_locked_session(app_db, cid)
+    _generate(client, cid)
+    pid = _portions(app_db, cid)[0]["id"]
+    data = client.post(f"/statements/mark-sent/{pid}", json={}).get_json()
+    assert data["success"], data
+    if method == "applescript":
+        assert _left_behind() - before      # Mail needs it for the next step
+
+        def no_answer(*a, **k):
+            raise subprocess.TimeoutExpired("osascript", 60)
+        monkeypatch.setattr(subprocess, "run", no_answer)
+        r = client.post("/statements/send-applescript-email", json={"pdf_path": data["pdf_path"]})
+        assert not r.get_json()["success"]
+    assert _left_behind() == before
