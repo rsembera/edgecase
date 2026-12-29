@@ -114,3 +114,14 @@ def test_practice_data_directories_are_not_bundled(manifest):
     resources = set(manifest.OPTIONS["resources"])
     assert not resources & {"assets", "data", "attachments", "backups"}
 
+
+
+def test_a_clean_checkout_has_the_icon(manifest):
+    """It sat in an ignored folder, so only one machine could build the app."""
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    icon = manifest.OPTIONS["iconfile"]
+    assert (root / icon).is_file()
+    r = subprocess.run(["git", "check-ignore", "-q", icon], cwd=root)
+    assert r.returncode != 0, f"{icon} is ignored by git"

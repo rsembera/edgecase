@@ -90,7 +90,7 @@ FIRST_PARTY_PACKAGES = [
 
 OPTIONS = {
     'argv_emulation': False,
-    'iconfile': 'assets/icon.icns',
+    'iconfile': 'packaging/icons/edgecase.icns',
     'plist': {
         'CFBundleName': APP_NAME,
         'CFBundleDisplayName': APP_NAME,
@@ -116,7 +116,7 @@ OPTIONS = {
         'PyQt6',
     ],
     # NOT 'assets': in a working copy that directory holds the practice's
-    # own data beside icon.icns, and it must never be bundled. The installed
+    # own data, and it must never be bundled. The installed
     # app keeps its assets under Application Support and never reads a
     # bundled copy; the icon is taken from 'iconfile' above. Build from a
     # clean checkout (a git worktree of the tag): web/static/user_backgrounds

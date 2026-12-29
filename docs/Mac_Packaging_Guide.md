@@ -19,10 +19,7 @@ This document describes how to build, sign, notarize, and package the macOS .app
 ```
 packaging/
 ├── dmg_background.png        # DMG installer background (tracked in git)
-└── icons/                    # Shared with Linux
-
-assets/
-└── icon.icns                 # macOS app icon
+└── icons/                    # Shared with Linux; edgecase.icns is the Mac icon
 
 dist/
 ├── EdgeCase Equalizer.app/   # Built application
@@ -220,6 +217,6 @@ The app hasn't been notarized, or the ticket hasn't been stapled. Re-run notariz
 ## Notes
 
 - The DMG background image (`packaging/dmg_background.png`) shows "Drag to Applications" with an arrow
-- The app icon (`assets/icon.icns`) is the three-bar EdgeCase logo
+- The app icon (`packaging/icons/edgecase.icns`) is the three-bar EdgeCase logo
 - Application data is stored in `~/Library/Application Support/EdgeCase/`
 - Notarization requires an internet connection and may take 5-15 minutes
