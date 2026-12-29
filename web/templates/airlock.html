@@ -26,7 +26,7 @@
     {% if message %}<div class="al-notice {{ message[0] }}">{{ message[1] }}</div>{% endif %}
     {% if error %}<div class="al-notice error">{{ error }}</div>{% endif %}
     {% if checked is not none %}
-    <div class="al-notice ok">Checked the server: {{ checked }} submission{{ '' if checked == 1 else 's' }} waiting.</div>
+    <div class="al-notice ok">Checked the server: {{ checked }} form{{ '' if checked == 1 else 's' }} waiting.{% if checked %} An intake form and a consent form count separately.{% endif %}</div>
     {% endif %}
     {% if unmatched %}
     <div class="al-notice warn">

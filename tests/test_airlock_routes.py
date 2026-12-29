@@ -689,3 +689,16 @@ def test_review_of_forms_no_longer_on_the_server_can_be_discarded(client, app_db
     assert "msg=discarded" in r.headers["Location"]
     assert _latest(app_db)["status"] == "revoked"
     assert inv["display_name"].encode() not in client.get("/airlock?checked=0").data
+
+
+def test_the_count_says_forms_not_submissions(client):
+    """One client's intake and consent read as "2 submissions waiting", which
+    looked like two clients (found in the 2.1 phone test)."""
+    from flask import render_template
+    from web.app import app
+    with app.test_request_context():
+        page = " ".join(render_template("airlock.html", checked=2, unmatched=0, ready=[]).split())
+        assert "2 forms waiting. An intake form and a consent form count separately." in page
+        assert "2 submissions waiting" not in page
+        assert "0 forms waiting.<" in " ".join(
+            render_template("airlock.html", checked=0, unmatched=0, ready=[]).split())
