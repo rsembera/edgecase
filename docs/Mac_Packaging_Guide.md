@@ -59,11 +59,19 @@ confirm in `setup_app.py`:
 
 ### 1. Build the .app bundle with py2app
 
+**Build from a clean checkout of the tag, never the working folder.** The
+bundle takes everything in `web/static`, and in a folder you use that includes
+your own background pictures.
+
 ```bash
 cd ~/Applications/edgecase
-source venv/bin/activate
-python setup_app.py py2app
+git worktree add --detach ~/edgecase-build vX.Y.Z
+cd ~/edgecase-build
+~/Applications/edgecase/venv/bin/python setup_app.py py2app
 ```
+
+Do the remaining steps in that folder, then
+`git worktree remove --force ~/edgecase-build`.
 
 Note: `pyproject.toml` no longer needs to be renamed before building. Modern
 setuptools feeds its `[project] dependencies` table into `install_requires`,

@@ -10,6 +10,9 @@ things. with_fonts() finds such letters and names a font that has them:
   3. failing that, the PDF standard's own East Asian fonts, which are not
      embedded: the program showing the PDF supplies the letters.
 
+A PDF that prints anything a person typed must use the Paragraph here (or
+esc() in pdf/generator.py), not ReportLab's own.
+
 Arabic and Hebrew letters are there, but are not joined or laid out right to
 left.
 """
@@ -21,6 +24,7 @@ from pathlib import Path
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import Paragraph as _Paragraph
 
 BUNDLED = Path(__file__).resolve().parent / 'fonts' / 'DejaVuSans.ttf'
 SYSTEM = [
@@ -101,3 +105,15 @@ def with_fonts(text, escape):
     return ''.join(
         f'<font name="{font}">{escape(run)}</font>' if font else escape(run)
         for word in re.split(r'(\s+)', text) for font, run in _fonts_in(word))
+
+
+class Paragraph(_Paragraph):
+    """ReportLab's Paragraph, with a font named for the letters Helvetica
+    doesn't have. It takes finished markup, so nothing printed through it can
+    be missed: names, notes with formatting, edit history."""
+
+    def __init__(self, text='', *args, **kwargs):
+        if isinstance(text, str) and needs_font(text):
+            text = ''.join(part if part.startswith('<') else with_fonts(part, str)
+                           for part in re.split(r'(<[^>]*>)', text))
+        super().__init__(text, *args, **kwargs)

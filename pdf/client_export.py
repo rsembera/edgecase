@@ -17,7 +17,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import (
-    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+    SimpleDocTemplate, Spacer, Table, TableStyle,
     PageBreak, Image, HRFlowable
 )
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
@@ -26,6 +26,7 @@ from xml.sax.saxutils import escape as _xml_escape
 from core.encryption import decrypt_file_to_bytes
 from core.config import get_assets_path, DATA_ROOT, resolve_attachment_path
 from core.money import get_currency_symbol
+from pdf.unicode_fonts import Paragraph
 
 
 def esc(value):

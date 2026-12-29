@@ -10,7 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, PageBreak, Image, HRFlowable
+from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle, KeepTogether, PageBreak, Image, HRFlowable
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from datetime import datetime
 from xml.sax.saxutils import escape as _xml_escape
@@ -18,6 +18,7 @@ from core.encryption import decrypt_file_to_bytes
 from core.money import dec, quantize_cents, format_currency
 from core.config import resolve_attachment_path
 from core.db.providers import provider_line
+from pdf.unicode_fonts import Paragraph, needs_font
 
 
 def esc(value):
@@ -367,6 +368,8 @@ def generate_ledger_report_pdf(db, start_ts, end_ts, output_path, include_detail
         
         for cat in category_totals:
             cat_name = cat[0] or 'Uncategorized'
+            if needs_font(cat_name):
+                cat_name = Paragraph(esc(cat_name), ParagraphStyle('Category', fontName='Helvetica', fontSize=10, leading=12))
             cat_total = cat[1]
             summary_data.append([cat_name, _format_currency(cat_total, currency)])
         
